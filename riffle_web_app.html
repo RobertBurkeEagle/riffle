@@ -37,7 +37,7 @@
         }
     </script>
     <script src="vendor/lucide.min.js"></script>
-    <link rel="stylesheet" href="css/corridor.css?v=rail-icons1">
+    <link rel="stylesheet" href="css/corridor.css?v=camera-scan1">
     <style>
         input[type=number]::-webkit-inner-spin-button,
         input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
@@ -162,6 +162,36 @@
             <div class="mt-6 flex justify-end gap-3">
                 <button type="button" onclick="closeRoadmapIntake()" class="btn-secondary">Cancel</button>
                 <button type="button" onclick="confirmRoadmapIntake()" class="btn-primary">Generate line</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Sheet camera scan -->
+    <div id="sheet-camera-modal" class="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 hidden" role="dialog" aria-modal="true" aria-labelledby="sheet-camera-title" hidden>
+        <div class="sheet-camera-dialog w-full max-w-3xl bg-app-card border border-app-border rounded-lg p-5 sm:p-6">
+            <div class="flex items-start justify-between gap-3 mb-4">
+                <div>
+                    <h2 id="sheet-camera-title" class="font-serif text-2xl font-semibold tracking-tightest">Scan sheet music</h2>
+                    <p class="text-app-muted text-sm mt-1">Point your camera at a chart, capture one or more pages, then save &amp; extract.</p>
+                </div>
+                <button type="button" onclick="closeSheetCameraScan()" class="btn-secondary text-sm" aria-label="Close camera">Close</button>
+            </div>
+            <div class="sheet-camera-stage">
+                <video id="sheet-camera-video" class="sheet-camera-video" playsinline autoplay muted></video>
+                <img id="sheet-camera-preview" class="sheet-camera-preview hidden" alt="Captured sheet">
+                <canvas id="sheet-camera-canvas" class="hidden" aria-hidden="true"></canvas>
+            </div>
+            <p id="sheet-camera-status" class="text-sm text-app-muted mt-3" role="status"></p>
+            <div id="sheet-camera-thumbs" class="sheet-camera-thumbs" aria-label="Captured pages"></div>
+            <div class="flex flex-wrap gap-2 mt-4">
+                <button type="button" id="sheet-camera-capture-btn" onclick="captureSheetCameraPage()" class="btn-primary text-sm">Capture page</button>
+                <button type="button" id="sheet-camera-retake-btn" onclick="retakeSheetCameraPage()" class="btn-secondary text-sm hidden">Retake</button>
+                <button type="button" id="sheet-camera-keep-btn" onclick="keepSheetCameraPage()" class="btn-secondary text-sm hidden">Keep &amp; add another</button>
+                <button type="button" id="sheet-camera-save-btn" onclick="saveSheetCameraScan()" class="btn-primary text-sm" disabled>Save &amp; extract</button>
+                <label class="btn-secondary text-sm cursor-pointer">
+                    Use device camera roll
+                    <input type="file" accept="image/*,.png,.jpg,.jpeg,.webp" capture="environment" class="hidden" onchange="importFromSheetCameraRoll(event)" multiple>
+                </label>
             </div>
         </div>
     </div>
@@ -596,6 +626,10 @@
                         Import file
                         <input id="library-file-input" type="file" accept=".txt,.pdf,.png,.jpg,.jpeg,.webp,image/*,application/pdf,text/plain" class="hidden" onchange="importLibraryFile(event)" multiple>
                     </label>
+                    <button type="button" onclick="openSheetCameraScan()" class="btn-secondary text-sm">
+                        <i data-lucide="camera" class="w-4 h-4 inline-block mr-1" aria-hidden="true"></i>
+                        Scan with camera
+                    </button>
                     <button type="button" onclick="toggleLibraryPaste()" class="btn-secondary text-sm">Paste chart</button>
                     <button type="button" onclick="createLibraryNote()" class="btn-secondary text-sm">New note</button>
                     <div class="sheets-toolbar-spacer"></div>
@@ -652,6 +686,7 @@
                                 Import your first sheet
                                 <input type="file" accept=".txt,.pdf,.png,.jpg,.jpeg,.webp,image/*,application/pdf,text/plain" class="hidden" onchange="importLibraryFile(event)" multiple>
                             </label>
+                            <button type="button" onclick="openSheetCameraScan()" class="btn-secondary text-sm">Scan with camera</button>
                             <button type="button" onclick="toggleLibraryPaste()" class="btn-secondary text-sm">Paste a chart</button>
                         </div>
                     </div>
@@ -740,6 +775,34 @@
             <div id="sheets-fullscreen" class="sheets-fullscreen hidden" role="dialog" aria-modal="true" aria-label="Sheet music full screen" hidden>
                 <div class="sheets-fullscreen__toolbar">
                     <p id="sheets-fullscreen-title" class="sheets-fullscreen__title"></p>
+                    <div class="sheets-fullscreen__left">
+                        <button type="button" id="sheets-edit-btn" class="btn-secondary text-sm" onclick="toggleSheetEditMode()">Edit</button>
+                        <div id="sheets-edit-controls" class="sheets-edit-controls hidden" hidden>
+                            <div class="sheets-edit-tools" role="group" aria-label="Edit tools">
+                                <button type="button" id="sheets-tool-draw" class="btn-secondary text-sm is-active" onclick="setSheetEditTool('draw')">Draw</button>
+                                <button type="button" id="sheets-tool-highlight" class="btn-secondary text-sm" onclick="setSheetEditTool('highlight')">Highlight</button>
+                                <button type="button" id="sheets-tool-crop" class="btn-secondary text-sm" onclick="setSheetEditTool('crop')">Crop</button>
+                                <button type="button" id="sheets-tool-erase" class="btn-secondary text-sm" onclick="setSheetEditTool('erase')">Erase</button>
+                            </div>
+                            <div class="sheets-edit-colors" role="group" aria-label="Ink color">
+                                <button type="button" class="sheets-edit-swatch is-active" data-color="#000000" style="--swatch:#000000" onclick="setSheetEditColor('#000000')" aria-label="Black"></button>
+                                <button type="button" class="sheets-edit-swatch sheets-edit-swatch--light" data-color="#ffffff" style="--swatch:#ffffff" onclick="setSheetEditColor('#ffffff')" aria-label="White"></button>
+                                <button type="button" class="sheets-edit-swatch" data-color="#e11d48" style="--swatch:#e11d48" onclick="setSheetEditColor('#e11d48')" aria-label="Red"></button>
+                                <label class="sheets-edit-color-wheel" title="Color wheel">
+                                    <input id="sheets-color-wheel" type="color" value="#000000"
+                                           oninput="setSheetEditColor(this.value)" aria-label="Custom color">
+                                </label>
+                            </div>
+                            <label class="sheets-edit-brush" for="sheets-brush-size">
+                                <span>Size</span>
+                                <input id="sheets-brush-size" type="range" min="25" max="300" value="100" step="5"
+                                       oninput="setSheetEditBrushSize(this.value)" aria-label="Brush size">
+                            </label>
+                            <button type="button" class="btn-secondary text-sm" onclick="undoSheetEdit()">Undo</button>
+                            <button type="button" class="btn-secondary text-sm" onclick="clearSheetEditMarks()">Clear</button>
+                            <button type="button" class="btn-primary text-sm" onclick="saveSheetEdit()">Save</button>
+                        </div>
+                    </div>
                     <div class="sheets-fullscreen__actions">
                         <div id="sheets-fullscreen-pages" class="sheets-page-controls sheets-page-controls--fullscreen hidden">
                             <button type="button" class="btn-secondary text-sm" onclick="shiftSheetPreviewPage(-1)" aria-label="Previous page">Prev</button>
@@ -750,6 +813,7 @@
                     </div>
                 </div>
                 <div id="sheets-fullscreen-stage" class="sheets-fullscreen__stage"></div>
+                <p id="sheets-fullscreen-hint" class="sheets-fullscreen__hint">Scroll or click sides to change pages · Edit to mark up this page</p>
             </div>
         </section>
 

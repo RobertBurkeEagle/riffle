@@ -7,7 +7,7 @@ import { extractChordsFromText } from './extract-text.js';
 
 export const LIBRARY_MEDIA_CAP_BYTES = Math.floor(1.5 * 1024 * 1024);
 /** Soft budget for multi-page preview images stored on a library item. */
-export const LIBRARY_PAGES_CAP_BYTES = Math.floor(4 * 1024 * 1024);
+export const LIBRARY_PAGES_CAP_BYTES = Math.floor(12 * 1024 * 1024);
 export const LIBRARY_MAX_PAGES = 12;
 
 function nowIso() {
@@ -63,7 +63,7 @@ export function addLibraryItem(library, input = {}) {
     ? pageBytes || Number(input.byteSize) || 0
     : Number(input.byteSize) || estimateDataUrlBytes(mediaDataUrl) || 0;
   if (mediaPages.length && pageBytes > LIBRARY_PAGES_CAP_BYTES) {
-    throw new Error('Sheet pages are too large to store on this device (max ~4 MB).');
+    throw new Error('Sheet pages are too large to store on this device (max ~12 MB).');
   }
   if (!mediaPages.length && byteSize > LIBRARY_MEDIA_CAP_BYTES && mediaDataUrl) {
     throw new Error('File is too large to store on this device (max ~1.5 MB).');
@@ -88,6 +88,9 @@ export function addLibraryItem(library, input = {}) {
     tags,
     favorite: Boolean(input.favorite),
     extractedChords: Array.isArray(input.extractedChords) ? input.extractedChords.slice() : [],
+    extractedProgression: Array.isArray(input.extractedProgression)
+      ? input.extractedProgression.slice()
+      : [],
     lastExtractAt: input.lastExtractAt ?? null,
     createdAt: stamp,
     updatedAt: stamp
@@ -121,12 +124,45 @@ export function getLibraryItem(library, id) {
 export function normalizeLibraryItem(item) {
   if (!item) return null;
   const mediaPages = normalizePages(item.mediaPages, item.mediaDataUrl);
+  const extractedChords = Array.isArray(item.extractedChords) ? item.extractedChords.slice() : [];
+  const extractedProgression = Array.isArray(item.extractedProgression)
+    ? item.extractedProgression.slice()
+    : extractedChords.slice();
   return {
     ...item,
     folderId: item.folderId ?? null,
     mediaPages,
-    mediaDataUrl: mediaPages[0] || item.mediaDataUrl || null
+    mediaDataUrl: mediaPages[0] || item.mediaDataUrl || null,
+    extractedChords,
+    extractedProgression
   };
+}
+
+/**
+ * Unique symbols in first-seen order.
+ * @param {string[]} symbols
+ */
+export function uniqueChordOrder(symbols) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of symbols || []) {
+    const normalized = normalizeSymbol(raw);
+    if (!parseChordSymbol(normalized) || seen.has(normalized)) continue;
+    seen.add(normalized);
+    out.push(normalized);
+  }
+  return out;
+}
+
+/**
+ * Practice order for a library item (full progression when available).
+ * @param {object|null|undefined} item
+ */
+export function practiceChordsForItem(item) {
+  const normalized = normalizeLibraryItem(item);
+  if (!normalized) return [];
+  if (normalized.extractedProgression?.length) return normalized.extractedProgression.slice();
+  return (normalized.extractedChords || []).slice();
 }
 
 /**
@@ -184,19 +220,25 @@ export function extractChords(source) {
  * @param {object[]} chordBank
  * @param {string} itemId
  * @param {string[]} symbols
+ * @param {{ progression?: string[] }} [opts]
  */
-export function acceptChords(library, chordBank, itemId, symbols) {
-  const cleaned = [];
-  const seen = new Set();
-  for (const raw of symbols || []) {
+export function acceptChords(library, chordBank, itemId, symbols, opts = {}) {
+  const progression = [];
+  for (const raw of opts.progression || symbols || []) {
     const normalized = normalizeSymbol(raw);
     if (!parseChordSymbol(normalized)) continue;
-    if (seen.has(normalized)) continue;
-    seen.add(normalized);
-    cleaned.push(normalized);
+    progression.push(normalized);
   }
+  // Unique list from the review UI wins for membership/order of first appearance.
+  const fromReview = uniqueChordOrder(symbols);
+  const cleaned = fromReview.length ? fromReview : uniqueChordOrder(progression);
+  const allowed = new Set(cleaned);
+  const savedProgression = (progression.length ? progression : cleaned).filter((symbol) =>
+    allowed.has(symbol)
+  );
   const updated = updateLibraryItem(library, itemId, {
     extractedChords: cleaned,
+    extractedProgression: savedProgression.length ? savedProgression : cleaned.slice(),
     lastExtractAt: nowIso()
   });
   let bank = Array.isArray(chordBank) ? chordBank.slice() : [];
@@ -249,6 +291,7 @@ export function duplicateLibraryItem(library, id) {
     tags: source.tags,
     favorite: false,
     extractedChords: source.extractedChords,
+    extractedProgression: source.extractedProgression,
     lastExtractAt: source.lastExtractAt
   });
 }

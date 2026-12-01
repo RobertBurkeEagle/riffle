@@ -5,6 +5,8 @@ import {
   addLibraryItem,
   acceptChords,
   sanitizeReviewSymbols,
+  uniqueChordOrder,
+  practiceChordsForItem,
   listLibraryItems,
   duplicateLibraryItem,
   queryLibraryItems,
@@ -66,8 +68,13 @@ describe('library', () => {
     assert.equal(created.library.length, 1);
     assert.equal(created.item.title, 'Wonderwall');
 
-    const accepted = acceptChords(created.library, [], created.item.id, ['Em', 'G', 'D', 'A', 'G']);
+    const accepted = acceptChords(created.library, [], created.item.id, ['Em', 'G', 'D', 'A'], {
+      progression: ['Em', 'G', 'D', 'A', 'G', 'Em']
+    });
     assert.deepEqual(accepted.item.extractedChords, ['Em', 'G', 'D', 'A']);
+    assert.deepEqual(accepted.item.extractedProgression, ['Em', 'G', 'D', 'A', 'G', 'Em']);
+    assert.deepEqual(practiceChordsForItem(accepted.item), ['Em', 'G', 'D', 'A', 'G', 'Em']);
+    assert.deepEqual(uniqueChordOrder(['Em', 'G', 'D', 'A', 'G', 'Em']), ['Em', 'G', 'D', 'A']);
     assert.equal(accepted.chordBank.length, 4);
     assert.equal(accepted.chordBank[0].sourceLibraryId, created.item.id);
     assert.equal(listLibraryItems(accepted.library)[0].id, created.item.id);

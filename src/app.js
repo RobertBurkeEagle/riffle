@@ -70,6 +70,8 @@ import {
   libraryStats,
   acceptChords,
   sanitizeReviewSymbols,
+  uniqueChordOrder,
+  practiceChordsForItem,
   extractChords,
   normalizeLibraryItem,
   getSheetPages,
@@ -86,6 +88,7 @@ import {
 } from './domain/library.js';
 import {
   detectChordsFromFile,
+  detectChordsFromImageSource,
   isAllowedLibraryFile,
   libraryFileType,
   readFileAsDataUrl,
@@ -97,6 +100,7 @@ import {
   renderSharedPracticeStageHtml,
   renderShapeReviewHtml
 } from './ui/practice-stage.js';
+import { createSheetPageEditor } from './ui/sheet-page-editor.js';
 
 const store = createProfileStore();
 
@@ -155,12 +159,30 @@ let sheetsSort = 'updated';
 let sheetsExpandedFolders = new Set(['__unfiled__']);
 let sheetsPreviewPageIndex = 0;
 let sheetsFullscreenOpen = false;
+let sheetsEditMode = false;
+/** @type {'draw'|'highlight'|'crop'|'erase'} */
+let sheetsEditTool = 'draw';
+let sheetsEditColor = '#000000';
+/** Brush size percent: 25–300 (100 = default). */
+let sheetsEditBrushSize = 100;
+/** @type {ReturnType<typeof createSheetPageEditor>|null} */
+let sheetsPageEditor = null;
+/** @type {number|null} */
+let sheetsEditorPageIndex = null;
+let sheetsWheelPageAccum = 0;
+let sheetsFullscreenGesturesBound = false;
 /** @type {string|null} */
 let sheetDragId = null;
 /** @type {string|null} */
 let folderDragId = null;
 /** @type {string|null} */
 let sheetsColorPickerFolderId = null;
+/** @type {MediaStream|null} */
+let sheetCameraStream = null;
+/** @type {string[]} */
+let sheetCameraPages = [];
+/** @type {string|null} */
+let sheetCameraPendingCapture = null;
 let promptRefreshTimer = null;
 let activeDialogId = null;
 let dialogReturnFocus = null;
@@ -2817,6 +2839,101 @@ function renderSheetPreviewContent(item, targetEl, { interactive = false } = {})
   return clickable;
 }
 
+function destroySheetPageEditor() {
+  if (sheetsPageEditor) {
+    sheetsPageEditor.destroy();
+    sheetsPageEditor = null;
+  }
+  sheetsEditorPageIndex = null;
+}
+
+function syncSheetEditToolbar() {
+  const editControls = document.getElementById('sheets-edit-controls');
+  const editBtn = document.getElementById('sheets-edit-btn');
+  const hint = document.getElementById('sheets-fullscreen-hint');
+  const overlay = document.getElementById('sheets-fullscreen');
+  const pages = sheetPreviewPages(selectedSheet());
+  const canEdit = Boolean(pages.length);
+  if (editBtn) {
+    editBtn.hidden = !canEdit || sheetsEditMode;
+    editBtn.textContent = 'Edit';
+    editBtn.classList.toggle('is-active', false);
+    editBtn.disabled = !canEdit;
+  }
+  if (editControls) {
+    editControls.classList.toggle('hidden', !sheetsEditMode);
+    editControls.hidden = !sheetsEditMode;
+  }
+  if (hint) {
+    const showHint = sheetsFullscreenOpen && pages.length > 0;
+    hint.classList.toggle('hidden', !showHint);
+    hint.hidden = !showHint;
+    hint.textContent = sheetsEditMode
+      ? sheetsEditTool === 'crop'
+        ? 'Drag the handles on the image edges to crop — release to apply'
+        : 'Draw, highlight, crop, or erase — Save keeps changes and exits edit'
+      : pages.length > 1
+        ? 'Scroll or click sides to change pages · Edit to mark up this page'
+        : 'Edit to mark up this page';
+  }
+  overlay?.classList.toggle('is-editing', sheetsEditMode);
+  sheetsPageEditor?.setInteractive(sheetsEditMode);
+  document.querySelectorAll('#sheets-edit-controls .sheets-edit-tools .btn-secondary').forEach((btn) => {
+    const id = btn.id || '';
+    const tool = id.replace('sheets-tool-', '');
+    btn.classList.toggle('is-active', tool === sheetsEditTool);
+  });
+  document.querySelectorAll('#sheets-edit-controls .sheets-edit-swatch').forEach((btn) => {
+    btn.classList.toggle('is-active', btn.getAttribute('data-color') === sheetsEditColor);
+  });
+  const colorWheel = document.getElementById('sheets-color-wheel');
+  if (colorWheel && document.activeElement !== colorWheel) {
+    colorWheel.value = normalizeHexColor(sheetsEditColor);
+  }
+  const brushInput = document.getElementById('sheets-brush-size');
+  if (brushInput) {
+    if (document.activeElement !== brushInput) {
+      brushInput.value = String(sheetsEditBrushSize);
+    }
+    syncSheetBrushSliderThumb(brushInput, sheetsEditBrushSize);
+  }
+  sheetsPageEditor?.setBrushScale(sheetsEditBrushSize / 100);
+}
+
+function syncSheetBrushSliderThumb(input, sizePct) {
+  if (!input) return;
+  const pct = Math.min(300, Math.max(25, Number(sizePct) || 100));
+  // Scale the thumb itself (0.7× → 2.3×) so size change is obvious.
+  const scale = 0.7 + ((pct - 25) / (300 - 25)) * 1.6;
+  input.style.setProperty('--brush-thumb-scale', scale.toFixed(3));
+  input.setAttribute('aria-valuetext', `${Math.round(pct)}% brush`);
+}
+
+async function mountSheetPageEditor(src, pageIndex) {
+  const stage = document.getElementById('sheets-fullscreen-stage');
+  if (!stage || !src) return;
+  if (sheetsPageEditor && sheetsEditorPageIndex === pageIndex) {
+    sheetsPageEditor.setTool(sheetsEditTool);
+    sheetsPageEditor.setColor(sheetsEditColor);
+    sheetsPageEditor.setBrushScale(sheetsEditBrushSize / 100);
+    sheetsPageEditor.setInteractive(sheetsEditMode);
+    return;
+  }
+  destroySheetPageEditor();
+  stage.innerHTML = `<canvas class="sheets-edit-canvas" aria-label="Sheet music page"></canvas>`;
+  const canvas = stage.querySelector('canvas');
+  if (!canvas) return;
+  sheetsPageEditor = createSheetPageEditor(canvas, {
+    onDirty: () => {}
+  });
+  sheetsEditorPageIndex = pageIndex;
+  sheetsPageEditor.setTool(sheetsEditTool);
+  sheetsPageEditor.setColor(sheetsEditColor);
+  sheetsPageEditor.setBrushScale(sheetsEditBrushSize / 100);
+  sheetsPageEditor.setInteractive(sheetsEditMode);
+  await sheetsPageEditor.load(src);
+}
+
 function syncSheetFullscreenUi() {
   const overlay = document.getElementById('sheets-fullscreen');
   const title = document.getElementById('sheets-fullscreen-title');
@@ -2825,16 +2942,34 @@ function syncSheetFullscreenUi() {
   if (!overlay) return;
   if (!sheetsFullscreenOpen || !item) {
     sheetsFullscreenOpen = false;
+    sheetsEditMode = false;
+    destroySheetPageEditor();
     overlay.classList.add('hidden');
     overlay.hidden = true;
+    overlay.classList.remove('is-editing');
     if (stage) stage.innerHTML = '';
+    syncSheetEditToolbar();
     return;
   }
   overlay.classList.remove('hidden');
   overlay.hidden = false;
   if (title) title.textContent = item.title || 'Sheet music';
-  renderSheetPreviewContent(item, stage, { interactive: false });
+  const pages = clampSheetPreviewPage(item);
+  if (pages.length) {
+    const src = pages[sheetsPreviewPageIndex] || pages[0];
+    mountSheetPageEditor(src, sheetsPreviewPageIndex).catch((err) => {
+      setLibraryStatus(err?.message || 'Could not open sheet page.');
+      destroySheetPageEditor();
+      renderSheetPreviewContent(item, stage, { interactive: false });
+      syncSheetEditToolbar();
+    });
+  } else {
+    destroySheetPageEditor();
+    renderSheetPreviewContent(item, stage, { interactive: false });
+  }
   renderSheetPageControls(item);
+  syncSheetEditToolbar();
+  bindSheetFullscreenGestures();
 }
 
 function openSheetFullscreen() {
@@ -2843,23 +2978,163 @@ function openSheetFullscreen() {
   const pages = sheetPreviewPages(item);
   if (!pages.length && !item.textContent) return;
   sheetsFullscreenOpen = true;
+  sheetsEditMode = false;
+  sheetsWheelPageAccum = 0;
   syncSheetFullscreenUi();
 }
 
 function closeSheetFullscreen() {
   if (!sheetsFullscreenOpen) return;
+  if (sheetsEditMode && sheetsPageEditor?.isDirty?.()) {
+    if (!window.confirm('Discard unsaved edits to this page?')) return;
+  }
   sheetsFullscreenOpen = false;
+  sheetsEditMode = false;
+  destroySheetPageEditor();
   syncSheetFullscreenUi();
 }
 
 function shiftSheetPreviewPage(delta) {
+  if (sheetsEditMode && sheetsPageEditor?.isDirty?.()) {
+    if (!window.confirm('Discard unsaved edits and change pages?')) return;
+  }
+  // While tools are active, only explicit Prev/Next (and this confirm path) turn pages —
+  // wheel/side-click stay disabled so drawing isn't interrupted.
   const item = selectedSheet();
   const pages = sheetPreviewPages(item);
   if (pages.length < 2) return;
   sheetsPreviewPageIndex =
     (sheetsPreviewPageIndex + delta + pages.length) % pages.length;
+  sheetsWheelPageAccum = 0;
+  destroySheetPageEditor();
   renderSheetsDetail();
   if (sheetsFullscreenOpen) syncSheetFullscreenUi();
+}
+
+function bindSheetFullscreenGestures() {
+  const stage = document.getElementById('sheets-fullscreen-stage');
+  if (!stage || sheetsFullscreenGesturesBound) return;
+  sheetsFullscreenGesturesBound = true;
+
+  stage.addEventListener(
+    'wheel',
+    (event) => {
+      if (!sheetsFullscreenOpen || sheetsEditMode) return;
+      const pages = sheetPreviewPages(selectedSheet());
+      if (pages.length < 2) return;
+      event.preventDefault();
+      sheetsWheelPageAccum += event.deltaY;
+      if (Math.abs(sheetsWheelPageAccum) < 70) return;
+      const dir = sheetsWheelPageAccum > 0 ? 1 : -1;
+      sheetsWheelPageAccum = 0;
+      shiftSheetPreviewPage(dir);
+    },
+    { passive: false }
+  );
+
+  stage.addEventListener('click', (event) => {
+    if (!sheetsFullscreenOpen || sheetsEditMode) return;
+    if (event.target.closest('button, a, input, select, textarea, label')) return;
+    const pages = sheetPreviewPages(selectedSheet());
+    if (pages.length < 2) return;
+    const rect = stage.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const ratio = x / Math.max(1, rect.width);
+    if (ratio <= 0.36) shiftSheetPreviewPage(-1);
+    else if (ratio >= 0.64) shiftSheetPreviewPage(1);
+  });
+}
+
+function toggleSheetEditMode() {
+  const item = selectedSheet();
+  const pages = sheetPreviewPages(item);
+  if (!sheetsFullscreenOpen || !pages.length) {
+    setLibraryStatus('Open a sheet page in full screen to edit.');
+    return;
+  }
+  if (sheetsEditMode) return;
+  sheetsEditMode = true;
+  sheetsEditTool = 'draw';
+  sheetsPageEditor?.setTool(sheetsEditTool);
+  syncSheetEditToolbar();
+}
+
+function cancelSheetEditMode() {
+  if (!sheetsEditMode) return;
+  if (sheetsPageEditor?.isDirty?.()) {
+    if (!window.confirm('Discard unsaved edits to this page?')) return;
+    destroySheetPageEditor();
+    sheetsEditMode = false;
+    syncSheetFullscreenUi();
+    return;
+  }
+  sheetsEditMode = false;
+  syncSheetEditToolbar();
+}
+
+function setSheetEditTool(tool) {
+  sheetsEditTool = tool === 'highlight' || tool === 'crop' || tool === 'erase' ? tool : 'draw';
+  sheetsPageEditor?.setTool(sheetsEditTool);
+  syncSheetEditToolbar();
+}
+
+function normalizeHexColor(value) {
+  const raw = String(value || '').trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(raw)) return raw.toLowerCase();
+  if (/^#[0-9a-fA-F]{3}$/.test(raw)) {
+    return `#${raw[1]}${raw[1]}${raw[2]}${raw[2]}${raw[3]}${raw[3]}`.toLowerCase();
+  }
+  return '#000000';
+}
+
+function setSheetEditColor(color) {
+  sheetsEditColor = normalizeHexColor(color);
+  sheetsPageEditor?.setColor(sheetsEditColor);
+  syncSheetEditToolbar();
+}
+
+function setSheetEditBrushSize(value) {
+  const next = Number(value);
+  sheetsEditBrushSize = Number.isFinite(next)
+    ? Math.min(300, Math.max(25, Math.round(next)))
+    : 100;
+  const brushInput = document.getElementById('sheets-brush-size');
+  if (brushInput) {
+    brushInput.value = String(sheetsEditBrushSize);
+    syncSheetBrushSliderThumb(brushInput, sheetsEditBrushSize);
+  }
+  if (sheetsPageEditor) {
+    sheetsPageEditor.setBrushScale(sheetsEditBrushSize / 100);
+  }
+}
+
+function undoSheetEdit() {
+  sheetsPageEditor?.undo();
+}
+
+function clearSheetEditMarks() {
+  sheetsPageEditor?.clearMarks();
+}
+
+function saveSheetEdit() {
+  const item = selectedSheet();
+  if (!currentUser || !item || !sheetsPageEditor) return;
+  const pages = getSheetPages(item).slice();
+  if (!pages.length) return;
+  const dataUrl = sheetsPageEditor.exportJpeg(0.92);
+  pages[sheetsPreviewPageIndex] = dataUrl;
+  const updated = updateLibraryItem(currentUser.library, item.id, {
+    mediaPages: pages,
+    mediaDataUrl: pages[0] || null,
+    byteSize: pages.reduce((sum, page) => sum + Math.ceil((page.length * 3) / 4), 0)
+  });
+  currentUser.library = updated.library;
+  persistCurrentUser();
+  sheetsEditMode = false;
+  destroySheetPageEditor();
+  setLibraryStatus('Saved edits to this page.');
+  renderSheetsDetail();
+  syncSheetFullscreenUi();
 }
 
 function sheetListItemHtml(item) {
@@ -3463,6 +3738,217 @@ async function importLibraryPaste() {
   }
 }
 
+function setSheetCameraStatus(message) {
+  const el = document.getElementById('sheet-camera-status');
+  if (el) el.textContent = message || '';
+}
+
+function syncSheetCameraUi() {
+  const video = document.getElementById('sheet-camera-video');
+  const preview = document.getElementById('sheet-camera-preview');
+  const captureBtn = document.getElementById('sheet-camera-capture-btn');
+  const retakeBtn = document.getElementById('sheet-camera-retake-btn');
+  const keepBtn = document.getElementById('sheet-camera-keep-btn');
+  const saveBtn = document.getElementById('sheet-camera-save-btn');
+  const thumbs = document.getElementById('sheet-camera-thumbs');
+  const reviewing = Boolean(sheetCameraPendingCapture);
+
+  if (video) video.classList.toggle('hidden', reviewing);
+  if (preview) {
+    preview.classList.toggle('hidden', !reviewing);
+    if (reviewing) preview.src = sheetCameraPendingCapture;
+  }
+  captureBtn?.classList.toggle('hidden', reviewing);
+  retakeBtn?.classList.toggle('hidden', !reviewing);
+  keepBtn?.classList.toggle('hidden', !reviewing);
+  if (saveBtn) {
+    saveBtn.disabled = !(sheetCameraPages.length || sheetCameraPendingCapture);
+    saveBtn.textContent =
+      sheetCameraPages.length || sheetCameraPendingCapture
+        ? `Save & extract (${sheetCameraPages.length + (sheetCameraPendingCapture ? 1 : 0)})`
+        : 'Save & extract';
+  }
+  if (thumbs) {
+    thumbs.innerHTML = sheetCameraPages
+      .map(
+        (page, index) => `
+        <div class="sheet-camera-thumb">
+          <img src="${escapeAttrHtml(page)}" alt="Page ${index + 1}">
+          <button type="button" class="sheet-camera-thumb__remove" aria-label="Remove page ${index + 1}"
+                  onclick="removeSheetCameraPage(${index})">×</button>
+        </div>`
+      )
+      .join('');
+  }
+}
+
+async function stopSheetCameraStream() {
+  if (!sheetCameraStream) return;
+  sheetCameraStream.getTracks().forEach((track) => track.stop());
+  sheetCameraStream = null;
+  const video = document.getElementById('sheet-camera-video');
+  if (video) video.srcObject = null;
+}
+
+async function startSheetCameraStream() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new Error('Camera access is not available in this browser.');
+  }
+  await stopSheetCameraStream();
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: false,
+    video: {
+      facingMode: { ideal: 'environment' },
+      width: { ideal: 1920 },
+      height: { ideal: 1080 }
+    }
+  });
+  sheetCameraStream = stream;
+  const video = document.getElementById('sheet-camera-video');
+  if (video) {
+    video.srcObject = stream;
+    await video.play().catch(() => {});
+  }
+}
+
+async function openSheetCameraScan() {
+  if (!currentUser) return;
+  sheetCameraPages = [];
+  sheetCameraPendingCapture = null;
+  setSheetCameraStatus('Starting camera…');
+  openDialog('sheet-camera-modal', { initialFocus: '#sheet-camera-capture-btn' });
+  syncSheetCameraUi();
+  lucide.createIcons();
+  try {
+    await startSheetCameraStream();
+    setSheetCameraStatus('Align the sheet in frame, then capture.');
+  } catch (err) {
+    setSheetCameraStatus(
+      err?.message ||
+        'Could not open the camera. You can still use “Use device camera roll” below.'
+    );
+  }
+}
+
+async function closeSheetCameraScan() {
+  await stopSheetCameraStream();
+  sheetCameraPendingCapture = null;
+  sheetCameraPages = [];
+  syncSheetCameraUi();
+  closeDialog('sheet-camera-modal');
+}
+
+function captureSheetCameraPage() {
+  const video = document.getElementById('sheet-camera-video');
+  const canvas = document.getElementById('sheet-camera-canvas');
+  if (!video || !canvas) return;
+  if (!video.videoWidth || !video.videoHeight) {
+    setSheetCameraStatus('Camera is still warming up — try again in a moment.');
+    return;
+  }
+  if (sheetCameraPages.length >= LIBRARY_MAX_PAGES) {
+    setSheetCameraStatus(`You can capture at most ${LIBRARY_MAX_PAGES} pages.`);
+    return;
+  }
+  const maxEdge = 2200;
+  const scale = Math.min(1, maxEdge / Math.max(video.videoWidth, video.videoHeight));
+  canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+  canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+  sheetCameraPendingCapture = canvas.toDataURL('image/jpeg', 0.92);
+  syncSheetCameraUi();
+  setSheetCameraStatus('Review the capture — keep it, retake, or save.');
+}
+
+function retakeSheetCameraPage() {
+  sheetCameraPendingCapture = null;
+  syncSheetCameraUi();
+  setSheetCameraStatus('Align the sheet in frame, then capture.');
+}
+
+function keepSheetCameraPage() {
+  if (!sheetCameraPendingCapture) return;
+  if (sheetCameraPages.length >= LIBRARY_MAX_PAGES) {
+    setSheetCameraStatus(`You can capture at most ${LIBRARY_MAX_PAGES} pages.`);
+    return;
+  }
+  sheetCameraPages.push(sheetCameraPendingCapture);
+  sheetCameraPendingCapture = null;
+  syncSheetCameraUi();
+  setSheetCameraStatus(`Saved page ${sheetCameraPages.length}. Capture another or finish.`);
+}
+
+function removeSheetCameraPage(index) {
+  if (index < 0 || index >= sheetCameraPages.length) return;
+  sheetCameraPages.splice(index, 1);
+  syncSheetCameraUi();
+  setSheetCameraStatus(
+    sheetCameraPages.length
+      ? `${sheetCameraPages.length} page${sheetCameraPages.length === 1 ? '' : 's'} ready.`
+      : 'Align the sheet in frame, then capture.'
+  );
+}
+
+async function saveSheetCameraScan() {
+  if (!currentUser) return;
+  const pages = sheetCameraPages.slice();
+  if (sheetCameraPendingCapture) pages.push(sheetCameraPendingCapture);
+  if (!pages.length) {
+    setSheetCameraStatus('Capture at least one page first.');
+    return;
+  }
+  if (pages.length > LIBRARY_MAX_PAGES) {
+    setSheetCameraStatus(`You can capture at most ${LIBRARY_MAX_PAGES} pages.`);
+    return;
+  }
+
+  ensureProfileShape();
+  setSheetCameraStatus(`Extracting chords from ${pages.length} page${pages.length === 1 ? '' : 's'}…`);
+  const saveBtn = document.getElementById('sheet-camera-save-btn');
+  if (saveBtn) saveBtn.disabled = true;
+
+  try {
+    const texts = [];
+    for (const page of pages) {
+      const detection = await detectChordsFromImageSource(page);
+      if (detection.text) texts.push(detection.text);
+    }
+    const textContent = texts.join('\n\n');
+    const stamp = new Date().toISOString().slice(0, 10);
+    const title = `Camera scan ${stamp}`;
+    const { library, item } = addLibraryItem(currentUser.library, {
+      title,
+      type: 'image',
+      textContent,
+      mediaPages: pages,
+      mediaDataUrl: pages[0],
+      byteSize: pages.reduce((sum, page) => sum + Math.ceil((page.length * 3) / 4), 0)
+    });
+    currentUser.library = library;
+    persistCurrentUser();
+    const result = extractChords({ text: textContent });
+    beginLibraryReview(item.id, item.title, result);
+    await closeSheetCameraScan();
+    afterSheetSaved(
+      item,
+      result.status === 'ok'
+        ? `Saved “${item.title}” with ${pages.length} page${pages.length === 1 ? '' : 's'} and ${result.candidates.length} chord candidates.`
+        : `Saved “${item.title}” with ${pages.length} page${pages.length === 1 ? '' : 's'}. ${
+            result.warnings[0] || 'Edit chords manually.'
+          }`
+    );
+  } catch (err) {
+    setSheetCameraStatus(err?.message || 'Could not save the camera scan.');
+    if (saveBtn) saveBtn.disabled = false;
+  }
+}
+
+async function importFromSheetCameraRoll(event) {
+  await closeSheetCameraScan();
+  return importLibraryFile(event);
+}
+
 async function importLibraryFile(event) {
   if (!currentUser) return;
   const input = event?.target;
@@ -3649,24 +4135,43 @@ function createLibraryNote() {
 
 function beginLibraryReview(itemId, title, result) {
   selectedSheetId = itemId;
-  const symbols =
+  const progression =
     result?.candidates?.map((c) => c.symbol || c.normalized).filter(Boolean) || [];
+  const unique = uniqueChordOrder(progression);
   libraryReview = {
     itemId,
     title,
-    symbols: symbols.length ? symbols : ['']
+    symbols: unique.length ? unique : [''],
+    progression: progression.slice()
   };
   renderLibraryReview();
 }
 
 function updateLibraryReviewChord(index, value) {
   if (!libraryReview) return;
+  const previous = libraryReview.symbols[index];
   libraryReview.symbols[index] = value;
+  const next = String(value || '').trim();
+  const prev = String(previous || '').trim();
+  if (!libraryReview.progression) libraryReview.progression = [];
+  if (prev && next && prev !== next) {
+    libraryReview.progression = libraryReview.progression.map((chord) =>
+      chord === prev ? next : chord
+    );
+  } else if (!prev && next) {
+    libraryReview.progression.push(next);
+  }
 }
 
 function removeLibraryReviewChord(index) {
   if (!libraryReview) return;
+  const removed = String(libraryReview.symbols[index] || '').trim();
   libraryReview.symbols.splice(index, 1);
+  if (removed) {
+    libraryReview.progression = (libraryReview.progression || []).filter(
+      (chord) => chord !== removed
+    );
+  }
   if (!libraryReview.symbols.length) libraryReview.symbols.push('');
   renderLibraryReview();
 }
@@ -3690,11 +4195,13 @@ function acceptLibraryReview() {
     setLibraryStatus('Add at least one valid chord before accepting.');
     return;
   }
+  const progression = sanitizeReviewSymbols(libraryReview.progression || symbols);
   const accepted = acceptChords(
     currentUser.library,
     currentUser.chordBank,
     libraryReview.itemId,
-    symbols
+    symbols,
+    { progression }
   );
   currentUser.library = accepted.library;
   currentUser.chordBank = accepted.chordBank;
@@ -3713,18 +4220,22 @@ function reextractSelectedSheet() {
   const item = selectedSheet();
   if (!item) return;
   const result = extractChords({ text: item.textContent || '' });
-  if (result.status === 'empty' && Array.isArray(item.extractedChords) && item.extractedChords.length) {
+  const savedProgression = practiceChordsForItem(item);
+  if (result.status === 'empty' && savedProgression.length) {
     beginLibraryReview(item.id, item.title, {
       status: 'ok',
-      candidates: item.extractedChords.map((symbol) => ({ symbol, normalized: symbol })),
+      candidates: savedProgression.map((symbol) => ({ symbol, normalized: symbol })),
       warnings: []
     });
     setLibraryStatus('Loaded previously accepted chords for editing.');
   } else {
     beginLibraryReview(item.id, item.title, result);
+    const uniqueCount = uniqueChordOrder(
+      result.candidates?.map((c) => c.symbol || c.normalized).filter(Boolean) || []
+    ).length;
     setLibraryStatus(
       result.status === 'ok'
-        ? `Found ${result.candidates.length} candidates — edit if needed.`
+        ? `Found ${uniqueCount} chord${uniqueCount === 1 ? '' : 's'} — edit if needed.`
         : result.warnings[0] || 'Edit chords manually.'
     );
   }
@@ -3733,7 +4244,7 @@ function reextractSelectedSheet() {
 
 function practiceSelectedSheet() {
   const item = selectedSheet();
-  const chords = item?.extractedChords || [];
+  const chords = practiceChordsForItem(item);
   if (!chords.length) {
     setLibraryStatus('Accept extracted chords before practicing.');
     return;
@@ -3937,7 +4448,8 @@ document.getElementById('practice-difficulty')?.addEventListener('change', () =>
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && sheetsFullscreenOpen && !activeDialogId) {
     event.preventDefault();
-    closeSheetFullscreen();
+    if (sheetsEditMode) cancelSheetEditMode();
+    else closeSheetFullscreen();
     return;
   }
   if (event.key === 'Escape' && practiceFullscreen && !activeDialogId) {
@@ -3947,6 +4459,7 @@ document.addEventListener('keydown', (event) => {
   }
   if (
     sheetsFullscreenOpen &&
+    !sheetsEditMode &&
     !activeDialogId &&
     (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
   ) {
@@ -3970,6 +4483,11 @@ document.addEventListener('keydown', (event) => {
     }
     if (activeDialogId === 'auth-gate') {
       event.preventDefault();
+      return;
+    }
+    if (activeDialogId === 'sheet-camera-modal') {
+      event.preventDefault();
+      closeSheetCameraScan();
       return;
     }
   }
@@ -4075,6 +4593,14 @@ Object.assign(window, {
   toggleLibraryPaste,
   importLibraryPaste,
   importLibraryFile,
+  openSheetCameraScan,
+  closeSheetCameraScan,
+  captureSheetCameraPage,
+  retakeSheetCameraPage,
+  keepSheetCameraPage,
+  removeSheetCameraPage,
+  saveSheetCameraScan,
+  importFromSheetCameraRoll,
   createLibraryNote,
   createLibraryFolder,
   renameLibraryFolder,
@@ -4095,6 +4621,14 @@ Object.assign(window, {
   openSheetFullscreen,
   closeSheetFullscreen,
   shiftSheetPreviewPage,
+  toggleSheetEditMode,
+  cancelSheetEditMode,
+  setSheetEditTool,
+  setSheetEditColor,
+  setSheetEditBrushSize,
+  undoSheetEdit,
+  clearSheetEditMarks,
+  saveSheetEdit,
   addPagesToSelectedSheet,
   updateLibraryReviewChord,
   removeLibraryReviewChord,

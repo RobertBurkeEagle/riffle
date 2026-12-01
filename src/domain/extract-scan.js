@@ -355,6 +355,24 @@ async function pdfFirstPageCanvas(file) {
 }
 
 /**
+ * Camera capture / canvas / data-URL → chord extraction (vision, then OCR).
+ * @param {string|HTMLCanvasElement|Blob|File} source
+ * @returns {Promise<{ text: string, result: ReturnType<typeof extractChordsFromText>, source?: string }>}
+ */
+export async function detectChordsFromImageSource(source) {
+  const visionChords = await visionChordsFromSource(source);
+  if (visionChords.length) {
+    return {
+      text: visionChords.join(' '),
+      result: extractionResultFromSymbols(visionChords),
+      source: 'vision'
+    };
+  }
+  const text = await recognizeImage(source);
+  return { text, result: extractChordsFromText(text), source: 'ocr' };
+}
+
+/**
  * @param {File} file
  * @returns {Promise<{ text: string, result: ReturnType<typeof extractChordsFromText>, source?: string }>}
  */
@@ -367,16 +385,7 @@ export async function detectChordsFromFile(file) {
 
   // Prefer vision for scans — Tesseract alone fails on dense low-res sheet music.
   if (type === 'image') {
-    const visionChords = await visionChordsFromSource(file);
-    if (visionChords.length) {
-      return {
-        text: visionChords.join(' '),
-        result: extractionResultFromSymbols(visionChords),
-        source: 'vision'
-      };
-    }
-    const text = await recognizeImage(file);
-    return { text, result: extractChordsFromText(text), source: 'ocr' };
+    return detectChordsFromImageSource(file);
   }
 
   // PDF: embedded text → vision on page 1 → OCR.
@@ -425,11 +434,17 @@ export function readFileAsDataUrl(file, cap) {
   });
 }
 
+/** Longest edge target for sharp fullscreen sheet pages. */
+const PREVIEW_MIN_EDGE = 2400;
+const PREVIEW_MAX_EDGE = 3600;
+const PREVIEW_JPEG_QUALITY = 0.92;
+const PREVIEW_PAGE_SOFT_BYTES = 1_800_000;
+
 /**
  * @param {HTMLCanvasElement} canvas
  * @param {number} [quality]
  */
-function canvasToJpegDataUrl(canvas, quality = 0.72) {
+function canvasToJpegDataUrl(canvas, quality = PREVIEW_JPEG_QUALITY) {
   try {
     return canvas.toDataURL('image/jpeg', quality);
   } catch {
@@ -437,10 +452,59 @@ function canvasToJpegDataUrl(canvas, quality = 0.72) {
   }
 }
 
+function dataUrlByteSize(dataUrl) {
+  const payload = String(dataUrl || '').split(',')[1] || '';
+  return Math.ceil((payload.length * 3) / 4);
+}
+
 /**
- * Render PDF pages to JPEG data URLs for in-app preview / fullscreen.
+ * Encode a page canvas at high quality, only easing quality if the page is huge.
+ * @param {HTMLCanvasElement} canvas
+ * @param {number} [maxBytes]
+ */
+function encodePreviewCanvas(canvas, maxBytes = PREVIEW_PAGE_SOFT_BYTES) {
+  let quality = PREVIEW_JPEG_QUALITY;
+  let dataUrl = canvasToJpegDataUrl(canvas, quality);
+  let bytes = dataUrlByteSize(dataUrl);
+  while (bytes > maxBytes && quality > 0.78) {
+    quality -= 0.04;
+    dataUrl = canvasToJpegDataUrl(canvas, quality);
+    bytes = dataUrlByteSize(dataUrl);
+  }
+  return dataUrl;
+}
+
+/**
+ * Scale an image onto a white canvas with high-quality smoothing.
+ * Upscales short edges so fullscreen display stays sharp.
+ * @param {CanvasImageSource} source
+ * @param {number} srcWidth
+ * @param {number} srcHeight
+ * @param {{ minEdge?: number, maxEdge?: number }} [opts]
+ */
+function renderPreviewCanvas(source, srcWidth, srcHeight, opts = {}) {
+  const minEdge = Number(opts.minEdge) || PREVIEW_MIN_EDGE;
+  const maxEdge = Number(opts.maxEdge) || PREVIEW_MAX_EDGE;
+  const longest = Math.max(srcWidth, srcHeight, 1);
+  let scale = 1;
+  if (longest < minEdge) scale = minEdge / longest;
+  if (longest * scale > maxEdge) scale = maxEdge / longest;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(srcWidth * scale));
+  canvas.height = Math.max(1, Math.round(srcHeight * scale));
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
+/**
+ * Render PDF pages to high-res JPEG data URLs for sharp preview / fullscreen.
  * @param {File} file
- * @param {{ maxPages?: number, maxBytes?: number, scale?: number }} [opts]
+ * @param {{ maxPages?: number, maxBytes?: number, scale?: number, minEdge?: number }} [opts]
  * @returns {Promise<string[]>}
  */
 export async function renderPdfPagesAsDataUrls(file, opts = {}) {
@@ -448,8 +512,8 @@ export async function renderPdfPagesAsDataUrls(file, opts = {}) {
   const lib = pdfjs();
   if (!lib) throw new Error('Chord reader failed to load (pdf.js).');
   const maxPages = Math.max(1, Number(opts.maxPages) || 12);
-  const maxBytes = Number(opts.maxBytes) || Math.floor(4 * 1024 * 1024);
-  const scale = Number(opts.scale) || 1.35;
+  const maxBytes = Number(opts.maxBytes) || Math.floor(12 * 1024 * 1024);
+  const minEdge = Number(opts.minEdge) || PREVIEW_MIN_EDGE;
   const buffer = await file.arrayBuffer();
   const pdf = await lib.getDocument({ data: new Uint8Array(buffer) }).promise;
   const pageCount = Math.min(pdf.numPages, maxPages);
@@ -458,22 +522,22 @@ export async function renderPdfPagesAsDataUrls(file, opts = {}) {
 
   for (let index = 1; index <= pageCount; index++) {
     const page = await pdf.getPage(index);
-    const viewport = page.getViewport({ scale });
+    const base = page.getViewport({ scale: 1 });
+    const longest = Math.max(base.width, base.height, 1);
+    const targetScale =
+      Number(opts.scale) || Math.min(PREVIEW_MAX_EDGE / longest, Math.max(2.8, minEdge / longest));
+    const viewport = page.getViewport({ scale: targetScale });
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(viewport.width));
     canvas.height = Math.max(1, Math.round(viewport.height));
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     await page.render({ canvasContext: ctx, viewport }).promise;
-    let quality = 0.72;
-    let dataUrl = canvasToJpegDataUrl(canvas, quality);
-    let bytes = Math.ceil(((dataUrl.split(',')[1] || '').length * 3) / 4);
-    while (bytes > 650_000 && quality > 0.4) {
-      quality -= 0.1;
-      dataUrl = canvasToJpegDataUrl(canvas, quality);
-      bytes = Math.ceil(((dataUrl.split(',')[1] || '').length * 3) / 4);
-    }
+    const dataUrl = encodePreviewCanvas(canvas);
+    const bytes = dataUrlByteSize(dataUrl);
     if (totalBytes + bytes > maxBytes) break;
     pages.push(dataUrl);
     totalBytes += bytes;
@@ -482,31 +546,20 @@ export async function renderPdfPagesAsDataUrls(file, opts = {}) {
 }
 
 /**
+ * Normalize an imported image to a sharp preview data URL (upscales small scans).
  * @param {File} file
- * @param {number} [cap]
  */
-export async function readImageAsPreviewDataUrl(file, cap = Math.floor(1.5 * 1024 * 1024)) {
+export async function readImageAsPreviewDataUrl(file) {
   if (!file) return null;
-  if (file.size <= cap) {
-    return readFileAsDataUrl(file, cap);
-  }
   const img = await loadImageElement(file);
-  const maxEdge = 1600;
-  const scale = Math.min(1, maxEdge / Math.max(img.width, img.height, 1));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(img.width * scale));
-  canvas.height = Math.max(1, Math.round(img.height * scale));
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  return canvasToJpegDataUrl(canvas, 0.75);
+  const canvas = renderPreviewCanvas(img, img.width || 1, img.height || 1);
+  return encodePreviewCanvas(canvas);
 }
 
 /**
  * Build preview page data URLs for an imported library file.
  * @param {File} file
- * @param {{ maxPages?: number, maxBytes?: number }} [opts]
+ * @param {{ maxPages?: number, maxBytes?: number, scale?: number, minEdge?: number }} [opts]
  */
 export async function mediaPagesFromFile(file, opts = {}) {
   const type = libraryFileType(file);
