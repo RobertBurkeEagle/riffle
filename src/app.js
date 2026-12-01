@@ -60,6 +60,22 @@ import {
   getChordInfo,
   upsertChordBankEntry
 } from './domain/chord-catalog.js';
+import {
+  addLibraryItem,
+  listLibraryItems,
+  deleteLibraryItem,
+  acceptChords,
+  sanitizeReviewSymbols,
+  extractChords,
+  LIBRARY_MEDIA_CAP_BYTES
+} from './domain/library.js';
+import {
+  detectChordsFromFile,
+  isAllowedLibraryFile,
+  libraryFileType,
+  readFileAsDataUrl,
+  ensurePdfWorker
+} from './domain/extract-scan.js';
 import { renderChordDiagramHtml } from './ui/chord-diagram.js';
 import {
   renderSharedPracticeStageHtml,
@@ -94,13 +110,20 @@ let practiceRunning = false;
 let practiceAudioCtx = null;
 let practiceBpmOverride = null;
 let practiceChordOverride = null;
+let practiceOverrideSource = null;
+let practiceOverrideLabel = null;
+let practiceProgressionOrder = 'sequence';
+/** @type {string[]} */
+let bankSelectionOrdered = [];
+let bankDragSymbol = null;
 let finderRoot = 'C';
 let finderQuality = 'major';
 let finderVariation = 0;
 let finderView = 'diagrams';
 let finderShowNoteLabels = false;
 let finderQualityFilter = 'popular';
-const FINDER_PAGE_SIZE = 6;
+/** @type {{ itemId: string, title: string, symbols: string[] }|null} */
+let libraryReview = null;
 let promptRefreshTimer = null;
 let activeDialogId = null;
 let dialogReturnFocus = null;
@@ -1207,18 +1230,53 @@ function playMetronomeClick(accent = false) {
   osc.stop(now + 0.06);
 }
 
-function setPracticeMode(mode) {
-  stopPracticeRun();
-  practiceMode = mode;
-  practiceChordOverride = null;
+function syncPracticeModeButtons() {
   document.getElementById('practice-mode-chord').className =
-    mode === 'chord'
+    practiceMode === 'chord'
       ? 'px-4 py-2 rounded-md text-sm font-medium bg-app-accent text-white'
       : 'px-4 py-2 rounded-md text-sm font-medium border border-app-border text-app-muted hover:text-app-text';
   document.getElementById('practice-mode-strum').className =
-    mode === 'strum'
+    practiceMode === 'strum'
       ? 'px-4 py-2 rounded-md text-sm font-medium bg-app-accent text-white'
       : 'px-4 py-2 rounded-md text-sm font-medium border border-app-border text-app-muted hover:text-app-text';
+}
+
+function syncPracticeOrderControls() {
+  const strip = document.getElementById('practice-order-controls');
+  const hasOverride = Array.isArray(practiceChordOverride) && practiceChordOverride.length > 0;
+  if (strip) strip.classList.toggle('hidden', !hasOverride);
+  document.getElementById('practice-order-sequence')?.classList.toggle(
+    'is-active',
+    practiceProgressionOrder === 'sequence'
+  );
+  document.getElementById('practice-order-random')?.classList.toggle(
+    'is-active',
+    practiceProgressionOrder === 'random'
+  );
+  const label = document.getElementById('practice-override-label');
+  if (label) {
+    label.textContent = hasOverride
+      ? `${practiceOverrideLabel || 'Custom progression'}: ${practiceChordOverride.join(' → ')}`
+      : '';
+  }
+}
+
+function setPracticeMode(mode) {
+  stopPracticeRun();
+  practiceMode = mode;
+  if (!practiceOverrideSource) {
+    practiceChordOverride = null;
+    practiceOverrideLabel = null;
+  }
+  syncPracticeModeButtons();
+  syncPracticeOrderControls();
+  refreshPracticeSession();
+}
+
+function setPracticeOrder(order) {
+  stopPracticeRun();
+  practiceProgressionOrder = order === 'random' ? 'random' : 'sequence';
+  syncPracticeOrderControls();
   refreshPracticeSession();
 }
 
@@ -1249,7 +1307,10 @@ function refreshPracticeSession() {
     transpose: practiceTranspose,
     chordProgression: practiceChordOverride || undefined,
     bpm,
-    label: practiceChordOverride ? 'Chord finder drill' : undefined
+    label: practiceChordOverride
+      ? practiceOverrideLabel || 'Custom chord drill'
+      : undefined,
+    progressionOrder: practiceChordOverride ? practiceProgressionOrder : 'sequence'
   });
   practiceTranspose = practiceSession.transpose;
   practiceBpmOverride = null;
@@ -1272,6 +1333,7 @@ function refreshPracticeSession() {
     strumTokens: parseStrumTokens(practiceSession.pattern || '')
   });
 
+  syncPracticeOrderControls();
   renderPracticeStage();
   const status = document.getElementById('practice-status');
   if (status && !practiceRunning) {
@@ -1366,37 +1428,42 @@ function completePracticeSession() {
       transpose: practiceSession.transpose,
       mode: practiceSession.mode,
       loops: practiceClock?.loopsCompleted || 0,
-      completed: true
+      completed: true,
+      source: practiceOverrideSource || null,
+      progressionOrder: practiceSession.progressionOrder || 'sequence',
+      chords: practiceSession.chordProgression || []
     }
   });
   persistCurrentUser();
   schedulePromptRefresh();
-  practiceClock = createPracticeClock({
-    mode: practiceSession.mode,
-    bpm: practiceSession.bpm,
-    beatsPerChord: 4,
-    chordCount: Math.max(practiceSession.chordProgression?.length || 1, 1),
-    strumTokens: parseStrumTokens(practiceSession.pattern || '')
-  });
-  renderPracticeStage();
+  // Rebuild so random order reshuffles for the next round
+  refreshPracticeSession();
   document.getElementById('practice-status').textContent =
     'Session completed and logged. Press Start for another round.';
   renderAll();
 }
 
-function openPractice(mode, { chords = null, bpm = null } = {}) {
+function openPractice(
+  mode,
+  { chords = null, bpm = null, source = null, label = null, order = 'sequence' } = {}
+) {
   stopPracticeRun();
   practiceMode = mode || 'chord';
-  practiceChordOverride = chords;
+  practiceChordOverride = Array.isArray(chords) && chords.length ? chords.slice() : null;
+  practiceOverrideSource = practiceChordOverride ? source || 'custom' : null;
+  practiceOverrideLabel =
+    label ||
+    (practiceOverrideSource === 'chord-bank'
+      ? 'Chord bank drill'
+      : practiceOverrideSource === 'song'
+        ? 'Sheet music drill'
+        : practiceChordOverride
+          ? 'Custom chord drill'
+          : null);
+  practiceProgressionOrder = order === 'random' ? 'random' : 'sequence';
   practiceBpmOverride = bpm;
-  document.getElementById('practice-mode-chord').className =
-    practiceMode === 'chord'
-      ? 'px-4 py-2 rounded-md text-sm font-medium bg-app-accent text-white'
-      : 'px-4 py-2 rounded-md text-sm font-medium border border-app-border text-app-muted hover:text-app-text';
-  document.getElementById('practice-mode-strum').className =
-    practiceMode === 'strum'
-      ? 'px-4 py-2 rounded-md text-sm font-medium bg-app-accent text-white'
-      : 'px-4 py-2 rounded-md text-sm font-medium border border-app-border text-app-muted hover:text-app-text';
+  syncPracticeModeButtons();
+  syncPracticeOrderControls();
   switchView('practice');
 }
 
@@ -2104,9 +2171,6 @@ function renderChordFinder() {
 
   const variations = listVariations(finderRoot, finderQuality);
   if (finderVariation >= variations.length) finderVariation = 0;
-  const page = Math.floor(finderVariation / FINDER_PAGE_SIZE);
-  const pageStart = page * FINDER_PAGE_SIZE;
-  const pageVoicings = variations.slice(pageStart, pageStart + FINDER_PAGE_SIZE);
   const voicing =
     variations[finderVariation] || lookupChord(chordSymbolFor(finderRoot, finderQuality));
 
@@ -2150,20 +2214,19 @@ function renderChordFinder() {
   if (grid) {
     grid.classList.toggle('hidden', !showDiagrams);
     if (showDiagrams) {
-      grid.innerHTML = pageVoicings
-        .map((v, offset) => {
-          const i = pageStart + offset;
-          return `
+      grid.innerHTML = variations
+        .map(
+          (v, i) => `
           <button type="button" class="chord-finder-grid__item${i === finderVariation ? ' is-active' : ''}"
                   onclick="setFinderVariation(${i})">
             ${renderChordDiagramHtml(v, {
-              size: 'sm',
+              size: 'md',
               active: i === finderVariation,
               showNotes: finderShowNoteLabels,
               label: `#${i + 1}`
             })}
-          </button>`;
-        })
+          </button>`
+        )
         .join('');
     }
   }
@@ -2187,22 +2250,112 @@ function renderChordFinder() {
   renderChordBankList();
 }
 
+function escapeJsString(value) {
+  return String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
+
 function renderChordBankList() {
   const list = document.getElementById('chord-bank-list');
   const count = document.getElementById('chord-bank-count');
+  const queue = document.getElementById('chord-bank-queue');
+  const practiceBtn = document.getElementById('practice-bank-btn');
   const bank = currentUser?.chordBank || [];
+  const bankSymbols = new Set(
+    bank.map((entry) => entry.symbol || entry.normalized || entry).map(String)
+  );
+  bankSelectionOrdered = bankSelectionOrdered.filter((symbol) => bankSymbols.has(symbol));
+
   if (count) count.textContent = String(bank.length);
-  if (!list) return;
-  if (!bank.length) {
-    list.innerHTML = '<li class="text-sm text-app-muted">Empty — add shapes from the finder.</li>';
-    return;
+  if (practiceBtn) practiceBtn.disabled = bankSelectionOrdered.length === 0;
+
+  if (list) {
+    if (!bank.length) {
+      list.innerHTML = '<li class="text-sm text-app-muted">Empty — add shapes from the finder.</li>';
+    } else {
+      list.innerHTML = bank
+        .map((entry) => {
+          const symbol = String(entry.symbol || entry.normalized || entry);
+          const selected = bankSelectionOrdered.includes(symbol);
+          return `<li><button type="button" class="chord-finder-chip${selected ? ' is-selected' : ''}" onclick="toggleBankSelection('${escapeJsString(symbol)}')">${symbol}</button></li>`;
+        })
+        .join('');
+    }
   }
-  list.innerHTML = bank
-    .map((entry) => {
-      const symbol = entry.symbol || entry.normalized || entry;
-      return `<li><button type="button" class="chord-finder-chip" onclick="practiceBankChord('${String(symbol).replace(/'/g, "\\'")}')">${symbol}</button></li>`;
-    })
-    .join('');
+
+  if (queue) {
+    if (!bankSelectionOrdered.length) {
+      queue.innerHTML =
+        '<span class="text-sm text-app-muted">Select chords above, then drag here to reorder.</span>';
+    } else {
+      queue.innerHTML = bankSelectionOrdered
+        .map(
+          (symbol) => `
+        <div class="chord-bank-queue__item" draggable="true"
+             data-symbol="${escapeAttrHtml(symbol)}"
+             ondragstart="onBankDragStart(event)"
+             ondragover="onBankDragOver(event)"
+             ondrop="onBankDrop(event)"
+             ondragend="onBankDragEnd(event)">
+          <span>${escapeHtmlText(symbol)}</span>
+        </div>`
+        )
+        .join('');
+    }
+  }
+}
+
+function escapeHtmlText(s) {
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function escapeAttrHtml(s) {
+  return escapeHtmlText(s).replace(/'/g, '&#39;');
+}
+
+function toggleBankSelection(symbol) {
+  const idx = bankSelectionOrdered.indexOf(symbol);
+  if (idx >= 0) bankSelectionOrdered.splice(idx, 1);
+  else bankSelectionOrdered.push(symbol);
+  renderChordBankList();
+}
+
+function clearBankSelection() {
+  bankSelectionOrdered = [];
+  renderChordBankList();
+}
+
+function onBankDragStart(event) {
+  bankDragSymbol = event.currentTarget?.dataset?.symbol || null;
+  event.currentTarget?.classList.add('is-dragging');
+  event.dataTransfer?.setData('text/plain', bankDragSymbol || '');
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+}
+
+function onBankDragOver(event) {
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+}
+
+function onBankDrop(event) {
+  event.preventDefault();
+  const target = event.currentTarget?.dataset?.symbol;
+  const from = bankDragSymbol || event.dataTransfer?.getData('text/plain');
+  if (!from || !target || from === target) return;
+  const fromIdx = bankSelectionOrdered.indexOf(from);
+  const toIdx = bankSelectionOrdered.indexOf(target);
+  if (fromIdx < 0 || toIdx < 0) return;
+  bankSelectionOrdered.splice(fromIdx, 1);
+  bankSelectionOrdered.splice(toIdx, 0, from);
+  renderChordBankList();
+}
+
+function onBankDragEnd(event) {
+  event.currentTarget?.classList.remove('is-dragging');
+  bankDragSymbol = null;
 }
 
 function setFinderRoot(root) {
@@ -2237,13 +2390,15 @@ function setFinderQualityFilter(mode) {
   renderChordFinder();
 }
 
-function practiceFinderChord() {
-  const symbol = chordSymbolFor(finderRoot, finderQuality);
-  openPractice('chord', { chords: [symbol], bpm: 80 });
-}
-
-function practiceBankChord(symbol) {
-  openPractice('chord', { chords: [symbol], bpm: 80 });
+function practiceBankSelection() {
+  if (!bankSelectionOrdered.length) return;
+  openPractice('chord', {
+    chords: bankSelectionOrdered.slice(),
+    bpm: 80,
+    source: 'chord-bank',
+    label: 'Chord bank drill',
+    order: 'sequence'
+  });
 }
 
 function addFinderChordToBank() {
@@ -2264,21 +2419,268 @@ function addFinderChordToBank() {
   if (stat) stat.textContent = String((currentUser.chordBank || []).length);
 }
 
-function renderLibrary() {
-  renderChordFinder();
-  const list = document.getElementById('library-list');
-  if (!list || !currentUser) return;
-  if (!currentUser.library?.length) {
+function setLibraryStatus(message) {
+  const el = document.getElementById('library-status');
+  if (el) el.textContent = message || '';
+}
+
+function renderLibraryReview() {
+  const panel = document.getElementById('library-review');
+  const list = document.getElementById('library-review-list');
+  const title = document.getElementById('library-review-title');
+  if (!panel || !list) return;
+  if (!libraryReview) {
+    panel.classList.add('hidden');
     list.innerHTML = '';
     return;
   }
-  list.classList.remove('hidden');
-  list.innerHTML = currentUser.library
+  panel.classList.remove('hidden');
+  if (title) title.textContent = libraryReview.title || '';
+  list.innerHTML = libraryReview.symbols
+    .map(
+      (symbol, index) => `
+      <div class="library-review-row">
+        <input type="text" value="${escapeAttrHtml(symbol)}"
+               onchange="updateLibraryReviewChord(${index}, this.value)"
+               class="field-input border border-app-border rounded-md px-2 py-1.5 text-sm">
+        <button type="button" class="btn-secondary text-sm" onclick="removeLibraryReviewChord(${index})">Remove</button>
+      </div>`
+    )
+    .join('');
+}
+
+function renderLibrary() {
+  renderChordFinder();
+  ensureProfileShape();
+  const list = document.getElementById('library-list');
+  const count = document.getElementById('library-count');
+  const items = listLibraryItems(currentUser?.library || []);
+  if (count) count.textContent = String(items.length);
+  renderLibraryReview();
+  if (!list) return;
+  if (!items.length) {
+    list.innerHTML =
+      '<li class="text-sm text-app-muted">No sheets yet — import a file or paste a chart.</li>';
+    return;
+  }
+  list.innerHTML = items
     .map((item) => {
-      const name = item.name || item.title || item;
-      return `<li class="p-2 text-sm">${name}</li>`;
+      const chords = Array.isArray(item.extractedChords) ? item.extractedChords : [];
+      const chordLine = chords.length
+        ? chords.map(escapeHtmlText).join(' · ')
+        : 'No chords accepted yet';
+      return `
+        <li class="library-item" data-id="${escapeAttrHtml(item.id)}">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <p class="font-medium">${escapeHtmlText(item.title)}</p>
+              <p class="text-xs text-app-muted mt-1">${escapeHtmlText(item.type)} · ${escapeHtmlText(chordLine)}</p>
+            </div>
+          </div>
+          <div class="library-item__actions">
+            <button type="button" class="btn-secondary text-sm" onclick="reextractLibraryItem('${escapeJsString(item.id)}')">Extract / edit</button>
+            <button type="button" class="btn-primary text-sm" onclick="practiceLibraryItem('${escapeJsString(item.id)}')" ${chords.length ? '' : 'disabled'}>Practice chord changes</button>
+            <button type="button" class="btn-secondary text-sm" onclick="removeLibrarySheet('${escapeJsString(item.id)}')">Delete</button>
+          </div>
+        </li>`;
     })
     .join('');
+}
+
+function toggleLibraryPaste() {
+  document.getElementById('library-paste-panel')?.classList.toggle('hidden');
+}
+
+async function importLibraryPaste() {
+  if (!currentUser) return;
+  ensureProfileShape();
+  const title =
+    document.getElementById('library-paste-title')?.value?.trim() || 'Pasted chart';
+  const text = document.getElementById('library-paste-text')?.value || '';
+  try {
+    const { library, item } = addLibraryItem(currentUser.library, {
+      title,
+      type: 'text',
+      textContent: text,
+      byteSize: text.length
+    });
+    currentUser.library = library;
+    persistCurrentUser();
+    const result = extractChords({ text });
+    beginLibraryReview(item.id, item.title, result);
+    document.getElementById('library-paste-text').value = '';
+    setLibraryStatus(
+      result.status === 'ok'
+        ? `Saved “${item.title}” with ${result.candidates.length} chord candidates.`
+        : `Saved “${item.title}”. ${result.warnings[0] || 'Edit chords manually.'}`
+    );
+    renderLibrary();
+  } catch (err) {
+    setLibraryStatus(err?.message || 'Could not save chart.');
+  }
+}
+
+async function importLibraryFile(event) {
+  if (!currentUser) return;
+  const input = event?.target;
+  const file = input?.files?.[0];
+  if (input) input.value = '';
+  if (!file) return;
+  if (!isAllowedLibraryFile(file)) {
+    setLibraryStatus('Use a .txt, .pdf, .png, .jpg, or .jpeg file.');
+    return;
+  }
+  ensureProfileShape();
+  ensurePdfWorker();
+  setLibraryStatus(`Reading ${file.name}…`);
+  try {
+    const type = libraryFileType(file);
+    let textContent = null;
+    let mediaDataUrl = null;
+    let detection = null;
+    if (type === 'text') {
+      textContent = await file.text();
+      detection = { text: textContent, result: extractChords({ text: textContent }) };
+    } else {
+      mediaDataUrl = await readFileAsDataUrl(file, LIBRARY_MEDIA_CAP_BYTES);
+      detection = await detectChordsFromFile(file);
+      textContent = detection.text;
+    }
+    const title = file.name.replace(/\.[^.]+$/, '') || file.name;
+    const { library, item } = addLibraryItem(currentUser.library, {
+      title,
+      type,
+      textContent,
+      mediaDataUrl,
+      byteSize: file.size
+    });
+    currentUser.library = library;
+    persistCurrentUser();
+    beginLibraryReview(item.id, item.title, detection.result);
+    const warn =
+      !mediaDataUrl && type !== 'text'
+        ? ' File was too large to embed; extract was still run.'
+        : '';
+    setLibraryStatus(
+      detection.result.status === 'ok'
+        ? `Saved “${item.title}” with ${detection.result.candidates.length} chord candidates.${warn}`
+        : `Saved “${item.title}”. ${detection.result.warnings[0] || 'Edit chords manually.'}${warn}`
+    );
+    renderLibrary();
+  } catch (err) {
+    setLibraryStatus(err?.message || 'Could not import file.');
+  }
+}
+
+function beginLibraryReview(itemId, title, result) {
+  const symbols =
+    result?.candidates?.map((c) => c.symbol || c.normalized).filter(Boolean) || [];
+  libraryReview = {
+    itemId,
+    title,
+    symbols: symbols.length ? symbols : ['']
+  };
+  renderLibraryReview();
+}
+
+function updateLibraryReviewChord(index, value) {
+  if (!libraryReview) return;
+  libraryReview.symbols[index] = value;
+}
+
+function removeLibraryReviewChord(index) {
+  if (!libraryReview) return;
+  libraryReview.symbols.splice(index, 1);
+  if (!libraryReview.symbols.length) libraryReview.symbols.push('');
+  renderLibraryReview();
+}
+
+function addLibraryReviewChord() {
+  if (!libraryReview) return;
+  libraryReview.symbols.push('');
+  renderLibraryReview();
+}
+
+function cancelLibraryReview() {
+  libraryReview = null;
+  renderLibraryReview();
+}
+
+function acceptLibraryReview() {
+  if (!currentUser || !libraryReview) return;
+  ensureProfileShape();
+  const symbols = sanitizeReviewSymbols(libraryReview.symbols);
+  if (!symbols.length) {
+    setLibraryStatus('Add at least one valid chord before accepting.');
+    return;
+  }
+  const accepted = acceptChords(
+    currentUser.library,
+    currentUser.chordBank,
+    libraryReview.itemId,
+    symbols
+  );
+  currentUser.library = accepted.library;
+  currentUser.chordBank = accepted.chordBank;
+  persistCurrentUser();
+  libraryReview = null;
+  setLibraryStatus(
+    `Accepted ${symbols.length} chord${symbols.length === 1 ? '' : 's'} into your bank.`
+  );
+  renderLibrary();
+  const stat = document.getElementById('stat-chords');
+  if (stat) stat.textContent = String((currentUser.chordBank || []).length);
+}
+
+function reextractLibraryItem(itemId) {
+  if (!currentUser) return;
+  ensureProfileShape();
+  const item = (currentUser.library || []).find((entry) => entry.id === itemId);
+  if (!item) return;
+  const result = extractChords({ text: item.textContent || '' });
+  if (result.status === 'empty' && Array.isArray(item.extractedChords) && item.extractedChords.length) {
+    beginLibraryReview(item.id, item.title, {
+      status: 'ok',
+      candidates: item.extractedChords.map((symbol) => ({ symbol, normalized: symbol })),
+      warnings: []
+    });
+    setLibraryStatus('Loaded previously accepted chords for editing.');
+  } else {
+    beginLibraryReview(item.id, item.title, result);
+    setLibraryStatus(
+      result.status === 'ok'
+        ? `Found ${result.candidates.length} candidates — edit if needed.`
+        : result.warnings[0] || 'Edit chords manually.'
+    );
+  }
+  renderLibrary();
+}
+
+function practiceLibraryItem(itemId) {
+  if (!currentUser) return;
+  const item = (currentUser.library || []).find((entry) => entry.id === itemId);
+  const chords = item?.extractedChords || [];
+  if (!chords.length) {
+    setLibraryStatus('Accept extracted chords before practicing.');
+    return;
+  }
+  openPractice('chord', {
+    chords: chords.slice(),
+    bpm: 80,
+    source: 'song',
+    label: item.title || 'Sheet music drill',
+    order: 'sequence'
+  });
+}
+
+function removeLibrarySheet(itemId) {
+  if (!currentUser) return;
+  if (!window.confirm('Delete this sheet from your library?')) return;
+  currentUser.library = deleteLibraryItem(currentUser.library, itemId);
+  if (libraryReview?.itemId === itemId) libraryReview = null;
+  persistCurrentUser();
+  setLibraryStatus('Sheet deleted.');
+  renderLibrary();
 }
 
 function renderAll() {
@@ -2348,7 +2750,10 @@ document.getElementById('pref-assistant')?.addEventListener('change', () => {
 
 document.getElementById('practice-difficulty')?.addEventListener('change', () => {
   stopPracticeRun();
-  practiceChordOverride = null;
+  if (!practiceOverrideSource) {
+    practiceChordOverride = null;
+    practiceOverrideLabel = null;
+  }
 });
 
 document.addEventListener('keydown', (event) => {
@@ -2437,6 +2842,7 @@ Object.assign(window, {
   regenerateLearningPrompt,
   resetLearningPrompt,
   setPracticeMode,
+  setPracticeOrder,
   nudgeTranspose,
   refreshPracticeSession,
   openPractice,
@@ -2449,9 +2855,25 @@ Object.assign(window, {
   setChordFinderView,
   toggleFinderNoteLabels,
   setFinderQualityFilter,
-  practiceFinderChord,
-  practiceBankChord,
+  practiceBankSelection,
+  toggleBankSelection,
+  clearBankSelection,
+  onBankDragStart,
+  onBankDragOver,
+  onBankDrop,
+  onBankDragEnd,
   addFinderChordToBank,
+  toggleLibraryPaste,
+  importLibraryPaste,
+  importLibraryFile,
+  updateLibraryReviewChord,
+  removeLibraryReviewChord,
+  addLibraryReviewChord,
+  cancelLibraryReview,
+  acceptLibraryReview,
+  reextractLibraryItem,
+  practiceLibraryItem,
+  removeLibrarySheet,
   exportProfile,
   importProfile,
   switchView,

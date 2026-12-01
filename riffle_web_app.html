@@ -37,7 +37,7 @@
         }
     </script>
     <script src="vendor/lucide.min.js"></script>
-    <link rel="stylesheet" href="css/corridor.css?v=assistant1">
+    <link rel="stylesheet" href="css/corridor.css?v=sheets2">
     <style>
         input[type=number]::-webkit-inner-spin-button,
         input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
@@ -527,7 +527,6 @@
                         <button type="button" id="chord-finder-view-single" onclick="setChordFinderView('single')" class="btn-secondary text-sm">Single</button>
                         <button type="button" id="chord-finder-view-diagrams" onclick="setChordFinderView('diagrams')" class="btn-secondary text-sm">Diagrams</button>
                         <button type="button" onclick="toggleFinderNoteLabels()" id="chord-finder-notes-btn" class="btn-secondary text-sm">Show notes on dots</button>
-                        <button type="button" onclick="practiceFinderChord()" class="btn-primary text-sm">Practice this chord</button>
                         <button type="button" onclick="addFinderChordToBank()" class="btn-secondary text-sm">Add to chord bank</button>
                     </div>
                     <div id="chord-finder-diagram"></div>
@@ -556,19 +555,54 @@
                 </div>
             </div>
 
-            <div class="bg-app-card border border-app-border rounded-lg p-4">
-                <div class="flex items-center justify-between gap-3 mb-3">
+            <div class="bg-app-card border border-app-border rounded-lg p-4 chord-bank-panel">
+                <div class="flex items-center justify-between gap-3">
                     <h3 class="font-medium text-sm text-app-muted uppercase tracking-wider">Your chord bank</h3>
                     <span id="chord-bank-count" class="text-sm text-app-muted">0</span>
                 </div>
+                <p class="text-sm text-app-muted">Select chords, drag to set order, then practice in the Practice Room.</p>
                 <ul id="chord-bank-list" class="flex flex-wrap gap-2"></ul>
+                <div>
+                    <p class="text-xs text-app-muted uppercase tracking-wider mb-2">Practice queue</p>
+                    <div id="chord-bank-queue" class="chord-bank-queue" aria-label="Selected chords for practice"></div>
+                </div>
+                <div class="chord-bank-actions">
+                    <button type="button" id="practice-bank-btn" onclick="practiceBankSelection()" class="btn-primary text-sm" disabled>Practice these chords</button>
+                    <button type="button" onclick="clearBankSelection()" class="btn-secondary text-sm">Clear selection</button>
+                </div>
             </div>
 
-            <details class="mt-6 border border-dashed border-app-border rounded-lg p-4 bg-app-field">
-                <summary class="cursor-pointer font-medium text-sm">Sheets (coming soon)</summary>
-                <p class="text-sm text-app-muted mt-2">Sheet import and song extraction will land here later. Until then, use Chord Finder and Practice Room.</p>
-                <ul id="library-list" class="mt-3 divide-y divide-app-border hidden"></ul>
-            </details>
+            <div class="mt-6 bg-app-card border border-app-border rounded-lg p-4 library-sheets">
+                <div class="flex items-center justify-between gap-3">
+                    <h3 class="font-medium text-sm text-app-muted uppercase tracking-wider">Sheet music</h3>
+                    <span id="library-count" class="text-sm text-app-muted">0</span>
+                </div>
+                <p class="text-sm text-app-muted">Import a chart or scan, review extracted chords, then practice changes.</p>
+                <div class="flex flex-wrap gap-2">
+                    <label class="btn-secondary text-sm cursor-pointer">
+                        Import file
+                        <input id="library-file-input" type="file" accept=".txt,.pdf,.png,.jpg,.jpeg,image/*,application/pdf,text/plain" class="hidden" onchange="importLibraryFile(event)">
+                    </label>
+                    <button type="button" onclick="toggleLibraryPaste()" class="btn-secondary text-sm">Paste chart</button>
+                </div>
+                <div id="library-paste-panel" class="hidden space-y-2">
+                    <input id="library-paste-title" type="text" class="field-input w-full border border-app-border rounded-md px-3 py-2 text-sm" placeholder="Title">
+                    <textarea id="library-paste-text" rows="5" class="field-input w-full border border-app-border rounded-md px-3 py-2 text-sm" placeholder="Paste chord chart text…"></textarea>
+                    <button type="button" onclick="importLibraryPaste()" class="btn-primary text-sm">Save &amp; extract</button>
+                </div>
+                <p id="library-status" class="text-sm text-app-muted"></p>
+                <div id="library-review" class="hidden border border-app-border rounded-lg p-3 bg-app-field">
+                    <p class="text-sm font-medium">Review extracted chords</p>
+                    <p id="library-review-title" class="text-xs text-app-muted mt-1"></p>
+                    <div id="library-review-list" class="library-review-list"></div>
+                    <div class="library-item__actions">
+                        <button type="button" onclick="addLibraryReviewChord()" class="btn-secondary text-sm">Add chord</button>
+                        <button type="button" onclick="acceptLibraryReview()" class="btn-primary text-sm">Accept into bank</button>
+                        <button type="button" onclick="cancelLibraryReview()" class="btn-secondary text-sm">Cancel</button>
+                    </div>
+                </div>
+                <ul id="library-list" class="space-y-3"></ul>
+            </div>
         </section>
 
         <!-- Practice Room -->
@@ -582,6 +616,12 @@
                 <div class="flex flex-wrap gap-3">
                     <button type="button" id="practice-mode-chord" onclick="setPracticeMode('chord')" class="px-4 py-2 rounded-md text-sm font-medium bg-app-accent text-white">Chord transitions</button>
                     <button type="button" id="practice-mode-strum" onclick="setPracticeMode('strum')" class="px-4 py-2 rounded-md text-sm font-medium border border-app-border text-app-muted hover:text-app-text">Strumming</button>
+                </div>
+                <div id="practice-order-controls" class="practice-order-controls hidden">
+                    <span class="text-xs text-app-muted uppercase tracking-wider">Order</span>
+                    <button type="button" id="practice-order-sequence" onclick="setPracticeOrder('sequence')" class="btn-secondary text-sm is-active">In order</button>
+                    <button type="button" id="practice-order-random" onclick="setPracticeOrder('random')" class="btn-secondary text-sm">Random</button>
+                    <p id="practice-override-label" class="text-sm text-app-muted w-full"></p>
                 </div>
 
                 <div class="grid sm:grid-cols-2 gap-4">
@@ -662,6 +702,8 @@
         </button>
     </div>
 
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
     <script type="module" src="./src/app.js"></script>
 </body>
 </html>

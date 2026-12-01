@@ -57,6 +57,23 @@ describe('chord-catalog', () => {
     assert.ok(em.length >= 4);
   });
 
+  it('orders variations open-first then ascending fretted fret', () => {
+    const vars = listVariations('C', 'major');
+    const openCount = vars.filter((v) => v.form === 'open').length;
+    assert.ok(openCount >= 1);
+    assert.ok(vars.slice(0, openCount).every((v) => v.form === 'open'));
+    const movable = vars.slice(openCount);
+    const mins = movable.map((v) => {
+      const pressed = v.frets.filter((f) => typeof f === 'number' && f > 0);
+      return pressed.length ? Math.min(...pressed) : v.baseFret || 1;
+    });
+    for (let i = 1; i < mins.length; i++) {
+      assert.ok(mins[i] >= mins[i - 1], `expected ascending frets, got ${mins.join(',')}`);
+    }
+    assert.equal(vars[0].variation, 0);
+    assert.equal(vars[vars.length - 1].variation, vars.length - 1);
+  });
+
   it('lists variations for every root × quality', () => {
     const qualities = listQualities();
     assert.ok(qualities.length >= 20);
@@ -104,6 +121,8 @@ describe('chord-diagram', () => {
     assert.match(html, /chord-diagram__mute/);
     assert.match(html, /chord-diagram__open/);
     assert.match(html, /chord-diagram__dot/);
+    assert.match(html, /chord-diagram__dot--root/);
+    assert.match(html, /chord-diagram__notes/);
   });
 
   it('can label dots with note names', () => {
@@ -111,5 +130,11 @@ describe('chord-diagram', () => {
     assert.match(html, />C</);
     assert.match(html, />E</);
     assert.match(html, />G</);
+  });
+
+  it('always shows notes under the diagram even without showNotes', () => {
+    const html = renderChordDiagramHtml(lookupChord('C'), { size: 'md', showNotes: false, label: false });
+    assert.match(html, /chord-diagram__notes/);
+    assert.match(html, /C E G/);
   });
 });

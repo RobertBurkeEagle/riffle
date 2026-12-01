@@ -28,6 +28,16 @@ export function renderSharedPracticeStageHtml({
       ? session.strumTokens
       : parseStrumTokens(session.pattern || '');
     const active = clock ? clock.strumIndex % Math.max(tokens.length, 1) : 0;
+    const chords = session.chordProgression || [];
+    const chordIdx =
+      chords.length && clock
+        ? Math.floor((clock.beat || 0) / Math.max(clock.beatsPerChord || 4, 1)) % chords.length
+        : 0;
+    const chordRow =
+      chords.length > 0
+        ? `<div class="pt-2">${renderChordDiagramRow(chords, chordIdx, lookupChord, { size: 'sm' })}
+           <p class="text-center text-xs text-app-muted mt-2">${chords.map(escapeHtml).join(' → ')}</p></div>`
+        : '';
     return `
       <div class="text-center px-4 w-full space-y-3">
         <p class="text-xs text-app-muted uppercase tracking-wider">${escapeHtml(session.label || 'Strum')}</p>
@@ -40,6 +50,7 @@ export function renderSharedPracticeStageHtml({
             .join('')}
         </div>
         ${session.pattern ? `<p class="text-xs text-app-muted">${escapeHtml(session.pattern)}</p>` : ''}
+        ${chordRow}
       </div>
     `;
   }

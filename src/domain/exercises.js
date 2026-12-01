@@ -283,6 +283,22 @@ export function defaultDifficultyForSkill(skill) {
 }
 
 /**
+ * Fisher–Yates shuffle (copy).
+ * @param {string[]} list
+ * @param {() => number} [rand]
+ */
+export function shuffleProgression(list, rand = Math.random) {
+  const out = Array.isArray(list) ? list.slice() : [];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    const tmp = out[i];
+    out[i] = out[j];
+    out[j] = tmp;
+  }
+  return out;
+}
+
+/**
  * @param {{
  *   mode: ExerciseMode,
  *   difficulty: Difficulty,
@@ -290,7 +306,8 @@ export function defaultDifficultyForSkill(skill) {
  *   transpose?: number,
  *   chordProgression?: string[],
  *   bpm?: number,
- *   label?: string
+ *   label?: string,
+ *   progressionOrder?: 'sequence' | 'random'
  * }} opts
  */
 export function buildExerciseSession({
@@ -300,31 +317,43 @@ export function buildExerciseSession({
   transpose = 0,
   chordProgression: chordOverride,
   bpm: bpmOverride,
-  label: labelOverride
+  label: labelOverride,
+  progressionOrder = 'sequence'
 } = {}) {
   const skill = skillLevel || 'beginner';
   const { value: transposeOffset, clamped } = clampTranspose(transpose);
+  const order = progressionOrder === 'random' ? 'random' : 'sequence';
+
+  const pool = CHORD_PRESETS[difficulty] || CHORD_PRESETS.standard;
+  const baseOverride =
+    Array.isArray(chordOverride) && chordOverride.length ? chordOverride.slice() : null;
+  const orderedOverride =
+    baseOverride && order === 'random' ? shuffleProgression(baseOverride) : baseOverride;
 
   if (mode === 'strum') {
     const preset = STRUM_PRESETS[difficulty] || STRUM_PRESETS.standard;
+    const chordProgression = orderedOverride
+      ? transposeProgression(orderedOverride, transposeOffset)
+      : [];
+    const bpm = Number(bpmOverride) || preset.bpm;
+    const label = labelOverride || preset.label;
     return {
       mode: 'strum',
       difficulty,
       transpose: transposeOffset,
       transposeClamped: clamped,
       pattern: preset.pattern,
-      bpm: Number(bpmOverride) || preset.bpm,
-      label: labelOverride || preset.label,
-      chordProgression: [],
-      summary: `${labelOverride || preset.label}: ${preset.pattern} @ ${Number(bpmOverride) || preset.bpm} BPM`
+      bpm,
+      label,
+      chordProgression,
+      progressionOrder: order,
+      summary: chordProgression.length
+        ? `${label}: ${chordProgression.join(' → ')} · ${preset.pattern} @ ${bpm} BPM`
+        : `${label}: ${preset.pattern} @ ${bpm} BPM`
     };
   }
 
-  const pool = CHORD_PRESETS[difficulty] || CHORD_PRESETS.standard;
-  const base =
-    Array.isArray(chordOverride) && chordOverride.length
-      ? chordOverride
-      : pool[skill] || pool.beginner;
+  const base = orderedOverride || pool[skill] || pool.beginner;
   const chordProgression = transposeProgression(base, transposeOffset);
   const bpm =
     Number(bpmOverride) ||
@@ -337,6 +366,7 @@ export function buildExerciseSession({
     chordProgression,
     bpm,
     pattern: null,
+    progressionOrder: order,
     label: labelOverride || 'Chord transition drill',
     summary: chordProgression.join(' → ')
   };

@@ -683,7 +683,29 @@ export function listVariations(root, quality = 'major') {
     }
   }
 
-  return list;
+  list.sort((a, b) => {
+    // Open-position shapes first, then ascending by lowest fretted fret.
+    const aOpen = a.form === 'open' ? 0 : 1;
+    const bOpen = b.form === 'open' ? 0 : 1;
+    if (aOpen !== bOpen) return aOpen - bOpen;
+    const aPressed = a.frets.filter((f) => typeof f === 'number' && f > 0);
+    const bPressed = b.frets.filter((f) => typeof f === 'number' && f > 0);
+    const aMin = aPressed.length ? Math.min(...aPressed) : a.baseFret || 1;
+    const bMin = bPressed.length ? Math.min(...bPressed) : b.baseFret || 1;
+    if (aMin !== bMin) return aMin - bMin;
+    const aBase = a.baseFret || 1;
+    const bBase = b.baseFret || 1;
+    if (aBase !== bBase) return aBase - bBase;
+    const aKey = a.frets.map((f) => (f == null ? 'x' : f)).join('-');
+    const bKey = b.frets.map((f) => (f == null ? 'x' : f)).join('-');
+    return aKey.localeCompare(bKey);
+  });
+
+  return list.map((voicing, index) => ({
+    ...voicing,
+    variation: index,
+    id: `${voicing.symbol}-${index}`
+  }));
 }
 
 /**

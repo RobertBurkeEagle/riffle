@@ -2,8 +2,12 @@
  * Upright guitar chord diagram SVG (nut at top, low E left → high e right).
  */
 
+import { CHORD_ROOTS, pitchClassAt } from '../domain/chord-catalog.js';
+
 const STRING_LABELS = ['E', 'A', 'D', 'G', 'B', 'e'];
 const FRET_WINDOW = 4;
+const ROOT_PC = Object.fromEntries(CHORD_ROOTS.map((r, i) => [r, i]));
+const FLAT_TO_SHARP = { Db: 'C#', Eb: 'D#', Gb: 'F#', Ab: 'G#', Bb: 'A#' };
 
 /**
  * @param {object|null|undefined} voicing
@@ -20,13 +24,14 @@ export function renderChordDiagramHtml(voicing, opts = {}) {
   }
 
   const dims = sizeDims(size);
-  const { frets, fingers, baseFret = 1, barre = null, symbol = '', notes = [] } = voicing;
+  const { frets, fingers, baseFret = 1, barre = null, symbol = '', notes = [], root } = voicing;
   const startFret = diagramStartFret(frets, baseFret);
   const showNut = startFret <= 1;
   const svg = buildSvg({
     frets,
     fingers,
     notes: showNotes ? notes : null,
+    root,
     startFret,
     showNut,
     barre,
@@ -35,10 +40,9 @@ export function renderChordDiagramHtml(voicing, opts = {}) {
   });
   const caption =
     opts.label === false ? '' : `<figcaption class="chord-diagram__label">${escapeHtml(opts.label || symbol)}</figcaption>`;
-  const noteLine =
-    showNotes && voicing.notesText
-      ? `<p class="chord-diagram__notes">${escapeHtml(voicing.notesText)}</p>`
-      : '';
+  const noteLine = voicing.notesText
+    ? `<p class="chord-diagram__notes">${escapeHtml(voicing.notesText)}</p>`
+    : '';
 
   return `
     <figure class="chord-diagram chord-diagram--${size}${active ? ' is-active' : ''} ${className}" data-chord="${escapeAttr(symbol)}">
@@ -71,7 +75,20 @@ function sizeDims(size) {
   return { w: 110, h: 148, padX: 20, padTop: 22, padBottom: 22, fontsize: 11 };
 }
 
-function buildSvg({ frets, fingers, notes, startFret, showNut, barre, dims, symbol }) {
+function rootPitchClass(root) {
+  if (!root) return null;
+  const sharp = FLAT_TO_SHARP[root] || root;
+  return ROOT_PC[sharp] ?? null;
+}
+
+function isRootNote(root, stringIndex, fret) {
+  const rootPc = rootPitchClass(root);
+  if (rootPc == null) return false;
+  const pc = pitchClassAt(stringIndex, fret);
+  return pc != null && pc === rootPc;
+}
+
+function buildSvg({ frets, fingers, notes, root, startFret, showNut, barre, dims, symbol }) {
   const { w, h, padX, padTop, padBottom, fontsize } = dims;
   const gridTop = padTop;
   const gridBottom = h - padBottom;
@@ -148,11 +165,12 @@ function buildSvg({ frets, fingers, notes, startFret, showNut, barre, dims, symb
     }
   }
 
-  // Markers above nut / fretted dots
+  // Markers above nut / fretted dots (roots are squares)
   for (let i = 0; i < stringCount; i++) {
     const fret = frets[i];
     const finger = fingers?.[i];
     const x = stringX(i);
+    const rootMark = isRootNote(root, i, fret);
 
     if (fret == null) {
       parts.push(
@@ -162,9 +180,17 @@ function buildSvg({ frets, fingers, notes, startFret, showNut, barre, dims, symb
     }
 
     if (fret === 0) {
-      parts.push(
-        `<circle cx="${x}" cy="${gridTop - 7}" r="${dotR * 0.55}" class="chord-diagram__open" fill="none" />`
-      );
+      const openR = dotR * 0.55;
+      if (rootMark) {
+        const side = openR * 2;
+        parts.push(
+          `<rect x="${x - side / 2}" y="${gridTop - 7 - side / 2}" width="${side}" height="${side}" class="chord-diagram__open chord-diagram__open--root" fill="none" />`
+        );
+      } else {
+        parts.push(
+          `<circle cx="${x}" cy="${gridTop - 7}" r="${openR}" class="chord-diagram__open" fill="none" />`
+        );
+      }
       continue;
     }
 
@@ -178,7 +204,14 @@ function buildSvg({ frets, fingers, notes, startFret, showNut, barre, dims, symb
         : finger && finger > 0
           ? String(finger)
           : '';
-    parts.push(`<circle cx="${x}" cy="${y}" r="${dotR}" class="chord-diagram__dot" />`);
+    if (rootMark) {
+      const side = dotR * 2;
+      parts.push(
+        `<rect x="${x - side / 2}" y="${y - side / 2}" width="${side}" height="${side}" class="chord-diagram__dot chord-diagram__dot--root" rx="1" />`
+      );
+    } else {
+      parts.push(`<circle cx="${x}" cy="${y}" r="${dotR}" class="chord-diagram__dot" />`);
+    }
     if (label) {
       parts.push(
         `<text x="${x}" y="${y}" text-anchor="middle" dominant-baseline="central" class="chord-diagram__finger" font-size="${Math.max(8, fontsize - (String(label).length > 1 ? 2 : 0))}" font-weight="700">${escapeHtml(label)}</text>`
