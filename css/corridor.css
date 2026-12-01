@@ -491,6 +491,60 @@ body.corridor-shell {
   color: var(--ink-deep) !important;
   transform: scale(1.08);
 }
+.practice-beat-dots {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 0.55rem 0.85rem;
+  min-height: 2.75rem;
+}
+.practice-beat-dot {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 1.35rem;
+}
+.practice-beat-dot__mark {
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 999px;
+  border: 2px solid var(--border);
+  background: transparent;
+  transition: background-color 80ms ease, border-color 80ms ease, transform 80ms ease;
+}
+.practice-beat-dot.is-and .practice-beat-dot__mark {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-width: 1.5px;
+  opacity: 0.85;
+}
+.practice-beat-dot__label {
+  font-size: 0.7rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted, #5C534B);
+  line-height: 1;
+}
+.practice-beat-dot.is-and .practice-beat-dot__label {
+  font-size: 0.65rem;
+  opacity: 0.75;
+}
+.practice-beat-dot.is-active .practice-beat-dot__mark {
+  border-color: var(--signal, #D4894A);
+  background: var(--signal, #D4894A);
+  transform: scale(1.18);
+}
+.practice-beat-dot.is-active .practice-beat-dot__label {
+  color: var(--signal, #D4894A);
+  font-weight: 700;
+}
+#practice-ands-btn.is-active {
+  border-color: var(--route);
+  background: color-mix(in srgb, var(--route) 14%, transparent);
+  color: var(--route);
+}
 .practice-beat-chip {
   display: inline-flex;
   align-items: center;
@@ -886,22 +940,68 @@ body.corridor-shell {
   justify-content: center;
   gap: 0.75rem 1rem;
 }
+.practice-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  min-height: 1.75rem;
+}
+.practice-status-row #practice-status {
+  margin: 0;
+  flex: 0 1 auto;
+}
+.practice-page-nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  opacity: 0.55;
+  cursor: pointer;
+  transition: opacity 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+.practice-page-nav:hover:not(:disabled),
+.practice-page-nav:focus-visible {
+  opacity: 1;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--field) 70%, transparent);
+  outline: none;
+}
+.practice-page-nav:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
 .practice-chord-stage {
   width: 100%;
   display: flex;
   justify-content: stretch;
 }
 .chord-diagram-row--practice {
+  /* Slot width matches a full 4-diagram + preview row (5 items → 4 gaps). */
+  --practice-preview-w: clamp(3.25rem, 11vw, 5.75rem);
+  --practice-gap: clamp(0.35rem, 1.2vw, 1rem);
+  --practice-slot-w: calc(
+    (100% - var(--practice-preview-w) - (4 * var(--practice-gap))) / 4
+  );
   width: 100%;
+  display: flex;
   flex-wrap: nowrap;
   align-items: flex-end;
-  justify-content: space-between;
-  gap: clamp(0.35rem, 1.2vw, 1rem);
+  justify-content: center;
+  gap: var(--practice-gap);
   overflow: visible;
   padding: 0.15rem 0 0.35rem;
 }
 .chord-diagram-row--practice > .chord-diagram:not(.chord-diagram--preview) {
-  flex: 1 1 0;
+  flex: 0 0 var(--practice-slot-w);
+  width: var(--practice-slot-w);
+  max-width: var(--practice-slot-w);
   min-width: 0;
   gap: 0.45rem;
 }
@@ -917,11 +1017,12 @@ body.corridor-shell {
   font-size: clamp(0.72rem, 1.5vw, 0.95rem);
 }
 .chord-diagram--preview {
-  flex: 0 0 clamp(3.25rem, 11vw, 5.75rem);
+  flex: 0 0 var(--practice-preview-w);
+  width: var(--practice-preview-w);
+  max-width: var(--practice-preview-w);
   opacity: 0.34;
   pointer-events: none;
   align-self: flex-end;
-  margin-left: clamp(0.1rem, 0.6vw, 0.45rem);
 }
 .chord-diagram--preview .chord-diagram__svg {
   width: 100%;

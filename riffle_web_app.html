@@ -37,7 +37,7 @@
         }
     </script>
     <script src="vendor/lucide.min.js"></script>
-    <link rel="stylesheet" href="css/corridor.css?v=practice-chord-wide1">
+    <link rel="stylesheet" href="css/corridor.css?v=practice-beat-dots1">
     <style>
         input[type=number]::-webkit-inner-spin-button,
         input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
@@ -838,15 +838,7 @@
                     <p id="practice-override-label" class="text-sm text-app-muted"></p>
                 </div>
 
-                <div class="grid sm:grid-cols-3 gap-4">
-                    <div>
-                        <label class="block text-xs text-app-muted uppercase tracking-wider mb-2" for="practice-difficulty">Difficulty</label>
-                        <select id="practice-difficulty" onchange="refreshPracticeSession()" class="field-input w-full border border-app-border rounded-md px-3 py-2.5 text-sm">
-                            <option value="easy">Easy</option>
-                            <option value="standard">Standard</option>
-                            <option value="challenge">Challenge</option>
-                        </select>
-                    </div>
+                <div class="flex flex-wrap gap-6 items-end">
                     <div>
                         <p id="practice-transpose-label" class="block text-xs text-app-muted uppercase tracking-wider mb-2">Transpose</p>
                         <div class="flex items-center gap-2" role="group" aria-labelledby="practice-transpose-label">
@@ -857,10 +849,25 @@
                         <p id="practice-transpose-hint" class="text-xs text-app-muted mt-2 hidden">Transpose clamped to ±6 semitones.</p>
                     </div>
                     <div>
+                        <p id="practice-ands-label" class="block text-xs text-app-muted uppercase tracking-wider mb-2">Count</p>
+                        <button type="button" id="practice-ands-btn" onclick="togglePracticeAnds()"
+                                class="touch-target border border-app-border hover:bg-app-field px-3 py-2 rounded-md text-sm font-medium min-w-[2.75rem]"
+                                aria-pressed="false" aria-labelledby="practice-ands-label"
+                                title="Include &amp; between downbeats">
+                            &amp;
+                        </button>
+                    </div>
+                    <div>
                         <label class="block text-xs text-app-muted uppercase tracking-wider mb-2" for="practice-bpm-input">BPM</label>
-                        <input id="practice-bpm-input" type="number" min="40" max="180" value="85"
-                               onchange="onPracticeBpmChange()"
-                               class="field-input w-24 border border-app-border rounded-md px-2 py-2.5 text-sm text-center">
+                        <div class="flex items-center gap-1.5" role="group" aria-label="Tempo">
+                            <button type="button" onclick="nudgePracticeBpm(-5)" class="touch-target border border-app-border hover:bg-app-field px-2.5 py-2 rounded-md text-sm" aria-label="Decrease BPM by 5">−5</button>
+                            <button type="button" onclick="nudgePracticeBpm(-1)" class="touch-target border border-app-border hover:bg-app-field px-2.5 py-2 rounded-md text-sm" aria-label="Decrease BPM by 1">−1</button>
+                            <input id="practice-bpm-input" type="number" min="40" max="180" value="85"
+                                   onchange="onPracticeBpmChange()"
+                                   class="field-input w-20 border border-app-border rounded-md px-2 py-2.5 text-sm text-center">
+                            <button type="button" onclick="nudgePracticeBpm(1)" class="touch-target border border-app-border hover:bg-app-field px-2.5 py-2 rounded-md text-sm" aria-label="Increase BPM by 1">+1</button>
+                            <button type="button" onclick="nudgePracticeBpm(5)" class="touch-target border border-app-border hover:bg-app-field px-2.5 py-2 rounded-md text-sm" aria-label="Increase BPM by 5">+5</button>
+                        </div>
                         <span id="practice-bpm" class="hidden">85 BPM</span>
                     </div>
                 </div>
@@ -874,7 +881,15 @@
                     </div>
                     <div id="practice-stage" class="practice-stage-canvas flex items-center justify-center py-10 bg-app-field rounded-lg border border-app-border min-h-[18rem]"></div>
                 </div>
-                <p id="practice-status" class="text-sm text-app-muted text-center">Ready — press Start to begin a timed session.</p>
+                <div class="practice-status-row">
+                    <button type="button" id="practice-page-prev" onclick="shiftPracticeChordPage(-1)" class="practice-page-nav" aria-label="Previous chord set" hidden>
+                        <i data-lucide="chevron-left" class="w-4 h-4" aria-hidden="true"></i>
+                    </button>
+                    <p id="practice-status" class="text-sm text-app-muted text-center">Ready — press Start to begin a timed session.</p>
+                    <button type="button" id="practice-page-next" onclick="shiftPracticeChordPage(1)" class="practice-page-nav" aria-label="Next chord set" hidden>
+                        <i data-lucide="chevron-right" class="w-4 h-4" aria-hidden="true"></i>
+                    </button>
+                </div>
 
                 <div class="grid grid-cols-3 gap-3 max-w-3xl mx-auto w-full">
                     <button type="button" id="practice-start-btn" onclick="togglePracticeRun()" class="btn-primary">

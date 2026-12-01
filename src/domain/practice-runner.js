@@ -32,7 +32,12 @@ export function parseStrumTokens(pattern = '') {
  *   bpm: number,
  *   beatsPerChord?: number,
  *   chordCount?: number,
- *   strumTokens?: string[]
+ *   strumTokens?: string[],
+ *   beat?: number,
+ *   chordIndex?: number,
+ *   strumIndex?: number,
+ *   loopsCompleted?: number,
+ *   running?: boolean
  * }} opts
  */
 export function createPracticeClock({
@@ -40,21 +45,69 @@ export function createPracticeClock({
   bpm = 85,
   beatsPerChord = 4,
   chordCount = 2,
-  strumTokens = []
+  strumTokens = [],
+  beat = 0,
+  chordIndex = 0,
+  strumIndex = 0,
+  loopsCompleted = 0,
+  running = false
 } = {}) {
   const tokens = mode === 'strum' ? (strumTokens.length ? strumTokens : ['D']) : [];
+  const bpc = Math.max(1, beatsPerChord);
+  const count = Math.max(1, chordCount);
   return {
     mode,
     bpm,
-    beatsPerChord: Math.max(1, beatsPerChord),
-    chordCount: Math.max(1, chordCount),
+    beatsPerChord: bpc,
+    chordCount: count,
     strumTokens: tokens,
-    beat: 0,
-    chordIndex: 0,
-    strumIndex: 0,
-    running: false,
-    loopsCompleted: 0
+    beat: Math.max(0, Number(beat) || 0),
+    chordIndex: ((Number(chordIndex) || 0) % count + count) % count,
+    strumIndex: tokens.length
+      ? ((Number(strumIndex) || 0) % tokens.length + tokens.length) % tokens.length
+      : 0,
+    running: !!running,
+    loopsCompleted: Math.max(0, Number(loopsCompleted) || 0)
   };
+}
+
+/**
+ * Remap an absolute beat index when beats-per-chord changes (e.g. 4 ↔ 8 for &s).
+ * Keeps the same chord-cycle count and proportional position within the chord.
+ * @param {number} beat
+ * @param {number} oldBeatsPerChord
+ * @param {number} newBeatsPerChord
+ */
+export function remapPracticeBeat(beat, oldBeatsPerChord, newBeatsPerChord) {
+  const n = Math.max(0, Number(beat) || 0);
+  const oldBpc = Math.max(1, Number(oldBeatsPerChord) || 1);
+  const newBpc = Math.max(1, Number(newBeatsPerChord) || 1);
+  if (oldBpc === newBpc) return n;
+  const cycles = Math.floor(n / oldBpc);
+  const local = n % oldBpc;
+  const newLocal = Math.floor((local * newBpc) / oldBpc);
+  return cycles * newBpc + newLocal;
+}
+
+/**
+ * Rebuild a clock for new session params while keeping playhead / loop progress.
+ * Returns a fresh clock if modes differ or there is no prior clock.
+ * @param {ReturnType<typeof createPracticeClock>|null|undefined} prev
+ * @param {Parameters<typeof createPracticeClock>[0]} nextOpts
+ */
+export function continuePracticeClock(prev, nextOpts = {}) {
+  if (!prev || prev.mode !== (nextOpts.mode || 'chord')) {
+    return createPracticeClock(nextOpts);
+  }
+  const nextBpc = Math.max(1, nextOpts.beatsPerChord ?? prev.beatsPerChord ?? 4);
+  return createPracticeClock({
+    ...nextOpts,
+    beat: remapPracticeBeat(prev.beat, prev.beatsPerChord, nextBpc),
+    chordIndex: prev.chordIndex,
+    strumIndex: prev.strumIndex,
+    loopsCompleted: prev.loopsCompleted,
+    running: prev.running
+  });
 }
 
 /**
@@ -68,7 +121,8 @@ export function tickPracticeClock(clock) {
 
   if (next.mode === 'chord') {
     const localBeat = next.beat % next.beatsPerChord;
-    hints.accent = localBeat === 0;
+    // 8+ ticks per chord = eighth-note (&) subdivision: accent downbeats, soft on &s.
+    hints.accent = next.beatsPerChord > 4 ? localBeat % 2 === 0 : localBeat === 0;
     if (next.beat > 0 && localBeat === 0) {
       next.chordIndex = (next.chordIndex + 1) % next.chordCount;
       hints.chordChanged = true;

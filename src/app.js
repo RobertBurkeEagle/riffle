@@ -22,11 +22,11 @@ import {
 import { buildCorridorMap } from './domain/corridor-map.js';
 import {
   buildExerciseSession,
-  defaultDifficultyForSkill,
   appendPracticeEvent
 } from './domain/exercises.js';
 import {
   createPracticeClock,
+  continuePracticeClock,
   tickPracticeClock,
   msPerBeat as practiceMsPerBeat,
   parseStrumTokens,
@@ -95,7 +95,11 @@ import {
   ensurePdfWorker,
   mediaPagesFromFile
 } from './domain/extract-scan.js';
-import { renderChordDiagramHtml } from './ui/chord-diagram.js';
+import {
+  renderChordDiagramHtml,
+  PRACTICE_CHORD_PAGE_SIZE,
+  practiceChordPageCount
+} from './ui/chord-diagram.js';
 import {
   renderSharedPracticeStageHtml,
   renderShapeReviewHtml
@@ -138,6 +142,10 @@ let practicePalette = [];
 /** @type {{ source: 'palette'|'sequence', symbol: string, index?: number }|null} */
 let practiceTrayDrag = null;
 let practiceFullscreen = false;
+/** Manual / synced page index for the 4-chord practice window */
+let practiceChordPageIndex = 0;
+/** Include & subdivisions between downbeats in the practice metronome */
+let practiceIncludeAnds = false;
 let railCollapsed = true;
 /** @type {string[]} */
 let bankSelectionOrdered = [];
@@ -326,8 +334,6 @@ function enterApp(profile) {
   store.setSession(profile.id);
   closeDialog('auth-gate');
   practiceTranspose = 0;
-  const diff = document.getElementById('practice-difficulty');
-  if (diff) diff.value = defaultDifficultyForSkill(profile.skillLevel);
   renderAll();
   refreshPracticeSession();
   syncAssistantVisibility();
@@ -501,8 +507,6 @@ function finishSkillWizard() {
     : ['acoustic-folk', 'rock-alt'];
   currentUser.knownSongs = parseKnownSongs(wizardDraft.songsText);
   currentUser.learningFocus = normalizeFocus(wizardDraft.focus);
-  const diff = document.getElementById('practice-difficulty');
-  if (diff) diff.value = defaultDifficultyForSkill(currentUser.skillLevel);
   rebuildLearningPrompt();
   persistCurrentUser();
   closeDialog('skill-check-modal');
@@ -609,8 +613,6 @@ function savePreferences() {
   currentUser.preferences.cloudSync = document.getElementById('pref-cloud').checked;
   rebuildLearningPrompt();
   persistCurrentUser();
-  const diff = document.getElementById('practice-difficulty');
-  if (diff) diff.value = defaultDifficultyForSkill(currentUser.skillLevel);
   renderAll();
   refreshPracticeSession();
   syncAssistantVisibility();
@@ -920,7 +922,7 @@ function renderLessonCue() {
           shapeChord: cue.shapeChord,
           soundingChord: cue.soundingChord
         },
-        diagramSize: 'md'
+        diagramSize: 'lg'
       })}
     `;
     return;
@@ -930,7 +932,7 @@ function renderLessonCue() {
     session,
     clock: lessonClock,
     running: lessonTimerRunning,
-    diagramSize: 'md'
+    diagramSize: 'lg'
   });
 }
 
@@ -1677,7 +1679,9 @@ function exitPracticeFullscreenIfNeeded() {
 }
 
 function setPracticeMode(mode) {
-  stopPracticeRun();
+  const wasRunning = practiceRunning;
+  pausePracticeTimer();
+  practiceRunning = false;
   practiceMode = mode;
   if (!practiceOverrideSource) {
     practiceChordOverride = null;
@@ -1685,35 +1689,81 @@ function setPracticeMode(mode) {
   }
   syncPracticeModeButtons();
   syncPracticeOrderControls();
+  // Mode switch changes the exercise type — start the playhead fresh.
+  practiceClock = null;
   refreshPracticeSession();
+  if (wasRunning) resumePracticeTimer({ click: true });
 }
 
 function setPracticeOrder(order) {
-  stopPracticeRun();
   practiceProgressionOrder = order === 'random' ? 'random' : 'sequence';
   syncPracticeOrderControls();
-  refreshPracticeSession();
+  applyPracticeSettingChange();
 }
 
 function nudgeTranspose(delta) {
-  stopPracticeRun();
   const next = practiceTranspose + delta;
   const { value, clamped } = clampTranspose(next);
   practiceTranspose = value;
   const hint = document.getElementById('practice-transpose-hint');
   if (hint) hint.classList.toggle('hidden', !clamped && next === value);
   if (clamped || next !== value) hint?.classList.remove('hidden');
-  refreshPracticeSession();
+  applyPracticeSettingChange();
 }
 
-function refreshPracticeSession() {
+function practiceBeatsPerChord() {
+  return practiceIncludeAnds && practiceMode === 'chord' ? 8 : 4;
+}
+
+function practiceTickMs() {
+  const bpm = practiceSession?.bpm || 85;
+  const base = practiceMsPerBeat(bpm);
+  return practiceIncludeAnds && practiceMode === 'chord' ? Math.max(1, Math.round(base / 2)) : base;
+}
+
+function syncPracticeAndsButton() {
+  const btn = document.getElementById('practice-ands-btn');
+  if (!btn) return;
+  btn.classList.toggle('is-active', practiceIncludeAnds);
+  btn.setAttribute('aria-pressed', practiceIncludeAnds ? 'true' : 'false');
+}
+
+function togglePracticeAnds() {
+  practiceIncludeAnds = !practiceIncludeAnds;
+  syncPracticeAndsButton();
+  applyPracticeSettingChange();
+}
+
+function nudgePracticeBpm(delta) {
+  const input = document.getElementById('practice-bpm-input');
+  const current = Number(input?.value) || practiceSession?.bpm || 85;
+  const next = Math.max(40, Math.min(180, current + Number(delta || 0)));
+  if (input) input.value = String(next);
+  onPracticeBpmChange();
+}
+
+/**
+ * Apply a non-destructive settings change (BPM / transpose / &s) without
+ * wiping beat, chord index, or loop progress — and keep running if it was.
+ */
+function applyPracticeSettingChange() {
+  const wasRunning = practiceRunning;
+  pausePracticeTimer();
+  refreshPracticeSession({ preserveProgress: true });
+  if (wasRunning) resumePracticeTimer({ click: false });
+}
+
+function refreshPracticeSession({ preserveProgress = false } = {}) {
   if (!currentUser) return;
-  const difficulty = document.getElementById('practice-difficulty')?.value || 'standard';
+  const difficulty = 'standard';
   const bpmInput = document.getElementById('practice-bpm-input');
   const bpmFromInput = bpmInput ? Number(bpmInput.value) : NaN;
   const bpm =
     practiceBpmOverride ||
     (Number.isFinite(bpmFromInput) && bpmFromInput > 0 ? bpmFromInput : undefined);
+  const prevClock = practiceClock;
+  const hadProgress =
+    !!prevClock && (prevClock.beat > 0 || prevClock.loopsCompleted > 0 || prevClock.chordIndex > 0);
 
   practiceSession = buildExerciseSession({
     mode: practiceMode,
@@ -1740,31 +1790,85 @@ function refreshPracticeSession() {
   const hint = document.getElementById('practice-transpose-hint');
   if (hint && practiceSession.transposeClamped) hint.classList.remove('hidden');
 
-  practiceClock = createPracticeClock({
+  const clockOpts = {
     mode: practiceSession.mode,
     bpm: practiceSession.bpm,
-    beatsPerChord: 4,
+    beatsPerChord: practiceBeatsPerChord(),
     chordCount: Math.max(practiceSession.chordProgression?.length || 1, 1),
-    strumTokens: parseStrumTokens(practiceSession.pattern || '')
-  });
+    strumTokens: parseStrumTokens(practiceSession.pattern || ''),
+    running: practiceRunning
+  };
+  practiceClock =
+    preserveProgress && prevClock
+      ? continuePracticeClock(prevClock, clockOpts)
+      : createPracticeClock(clockOpts);
+
+  if (preserveProgress && practiceClock) {
+    syncPracticePageFromActiveChord();
+  } else {
+    practiceChordPageIndex = 0;
+  }
 
   syncPracticeOrderControls();
+  syncPracticeAndsButton();
   renderPracticeStage();
   renderPracticeTray();
   const status = document.getElementById('practice-status');
   if (status && !practiceRunning) {
-    status.textContent = 'Ready — press Start to begin a timed session.';
+    if (preserveProgress && hadProgress) {
+      status.textContent =
+        practiceSession.mode === 'chord'
+          ? `Paused · chord ${currentChordIndex(practiceClock) + 1}/${practiceSession.chordProgression.length} · loops ${practiceClock.loopsCompleted}`
+          : `Paused · loops ${practiceClock.loopsCompleted}`;
+    } else if (!preserveProgress) {
+      status.textContent = 'Ready — press Start to begin a timed session.';
+    }
   }
   const startBtn = document.getElementById('practice-start-btn');
   if (startBtn && !practiceRunning) startBtn.textContent = 'Start';
+  syncPracticePageNav();
 }
 
 function onPracticeBpmChange() {
-  const wasRunning = practiceRunning;
-  stopPracticeRun();
   practiceBpmOverride = Number(document.getElementById('practice-bpm-input')?.value) || null;
-  refreshPracticeSession();
-  if (wasRunning) togglePracticeRun();
+  applyPracticeSettingChange();
+}
+
+function practicePageStart() {
+  return practiceChordPageIndex * PRACTICE_CHORD_PAGE_SIZE;
+}
+
+function syncPracticePageFromActiveChord() {
+  const chords = practiceSession?.chordProgression || [];
+  if (!chords.length) {
+    practiceChordPageIndex = 0;
+    return;
+  }
+  const idx = practiceClock ? currentChordIndex(practiceClock) : 0;
+  practiceChordPageIndex = Math.floor(idx / PRACTICE_CHORD_PAGE_SIZE);
+}
+
+function syncPracticePageNav() {
+  const prev = document.getElementById('practice-page-prev');
+  const next = document.getElementById('practice-page-next');
+  if (!prev || !next) return;
+  const chords = practiceSession?.mode === 'chord' ? practiceSession.chordProgression || [] : [];
+  const pages = practiceChordPageCount(chords);
+  const show = pages > 1;
+  prev.hidden = !show;
+  next.hidden = !show;
+  prev.disabled = !show;
+  next.disabled = !show;
+  lucide.createIcons();
+}
+
+function shiftPracticeChordPage(delta) {
+  const chords = practiceSession?.chordProgression || [];
+  const pages = practiceChordPageCount(chords);
+  if (pages <= 1) return;
+  practiceChordPageIndex = ((practiceChordPageIndex + Number(delta || 0)) % pages + pages) % pages;
+  renderPracticeStage();
+  syncPracticePageNav();
 }
 
 function renderPracticeStage() {
@@ -1774,18 +1878,74 @@ function renderPracticeStage() {
     session: practiceSession,
     clock: practiceClock,
     running: practiceRunning,
-    diagramSize: 'md'
+    diagramSize: 'lg',
+    pageStart: practicePageStart(),
+    includeAnds: practiceIncludeAnds && practiceSession.mode === 'chord'
   });
+  syncPracticePageNav();
   lucide.createIcons();
 }
 
-function stopPracticeRun() {
+function pausePracticeTimer() {
   if (practiceTimerId) clearInterval(practiceTimerId);
   practiceTimerId = null;
+}
+
+function stopPracticeRun() {
+  pausePracticeTimer();
   practiceRunning = false;
   if (practiceClock) practiceClock.running = false;
   const startBtn = document.getElementById('practice-start-btn');
   if (startBtn) startBtn.textContent = 'Start';
+}
+
+function syncPracticeRunStatus() {
+  if (!practiceSession || !practiceClock) return;
+  const token =
+    practiceSession.mode === 'strum' ? currentStrumToken(practiceClock) : '';
+  const status = document.getElementById('practice-status');
+  if (!status) return;
+  status.textContent =
+    practiceSession.mode === 'chord'
+      ? `Chord ${currentChordIndex(practiceClock) + 1}/${practiceSession.chordProgression.length} · loops ${practiceClock.loopsCompleted}`
+      : `Hit “${token}” · loops ${practiceClock.loopsCompleted}`;
+}
+
+function resumePracticeTimer({ click = true } = {}) {
+  if (!practiceSession) return;
+  ensurePracticeAudio();
+  if (!practiceClock) {
+    practiceClock = createPracticeClock({
+      mode: practiceSession.mode,
+      bpm: practiceSession.bpm,
+      beatsPerChord: practiceBeatsPerChord(),
+      chordCount: Math.max(practiceSession.chordProgression?.length || 1, 1),
+      strumTokens: parseStrumTokens(practiceSession.pattern || '')
+    });
+  }
+  pausePracticeTimer();
+  practiceClock.running = true;
+  practiceRunning = true;
+  const startBtn = document.getElementById('practice-start-btn');
+  if (startBtn) startBtn.textContent = 'Pause';
+  const status = document.getElementById('practice-status');
+  if (status) {
+    status.textContent = `Running @ ${practiceSession.bpm} BPM — follow the highlight.`;
+  }
+
+  if (click) playMetronomeClick(true);
+  renderPracticeStage();
+  syncPracticeRunStatus();
+
+  practiceTimerId = setInterval(() => {
+    const result = tickPracticeClock(practiceClock);
+    if (!result) return;
+    practiceClock = result.clock;
+    if (result.hints.chordChanged) syncPracticePageFromActiveChord();
+    playMetronomeClick(result.hints.accent);
+    renderPracticeStage();
+    syncPracticeRunStatus();
+  }, practiceTickMs());
 }
 
 function togglePracticeRun() {
@@ -1795,41 +1955,10 @@ function togglePracticeRun() {
     stopPracticeRun();
     const status = document.getElementById('practice-status');
     if (status) status.textContent = 'Paused — press Start to continue.';
+    renderPracticeStage();
     return;
   }
-
-  ensurePracticeAudio();
-  if (!practiceClock) {
-    practiceClock = createPracticeClock({
-      mode: practiceSession.mode,
-      bpm: practiceSession.bpm,
-      beatsPerChord: 4,
-      chordCount: Math.max(practiceSession.chordProgression?.length || 1, 1),
-      strumTokens: parseStrumTokens(practiceSession.pattern || '')
-    });
-  }
-  practiceClock.running = true;
-  practiceRunning = true;
-  document.getElementById('practice-start-btn').textContent = 'Pause';
-  document.getElementById('practice-status').textContent =
-    `Running @ ${practiceSession.bpm} BPM — follow the highlight.`;
-
-  playMetronomeClick(true);
-  renderPracticeStage();
-
-  practiceTimerId = setInterval(() => {
-    const result = tickPracticeClock(practiceClock);
-    if (!result) return;
-    practiceClock = result.clock;
-    playMetronomeClick(result.hints.accent);
-    renderPracticeStage();
-    const token =
-      practiceSession.mode === 'strum' ? currentStrumToken(practiceClock) : '';
-    document.getElementById('practice-status').textContent =
-      practiceSession.mode === 'chord'
-        ? `Chord ${currentChordIndex(practiceClock) + 1}/${practiceSession.chordProgression.length} · loops ${practiceClock.loopsCompleted}`
-        : `Hit “${token}” · loops ${practiceClock.loopsCompleted}`;
-  }, practiceMsPerBeat(practiceSession.bpm));
+  resumePracticeTimer({ click: true });
 }
 
 function completePracticeSession() {
@@ -1880,6 +2009,8 @@ function openPractice(
   practiceProgressionOrder = order === 'random' ? 'random' : 'sequence';
   practiceBpmOverride = bpm;
   practicePalette = uniqueSymbols([...(practiceChordOverride || []), ...bankSymbols()]);
+  practiceClock = null;
+  practiceChordPageIndex = 0;
   syncPracticeModeButtons();
   syncPracticeOrderControls();
   switchView('practice');
@@ -4529,7 +4660,7 @@ function switchView(viewId) {
     activeNav.classList.add('text-app-accent', 'bg-app-field', 'is-active');
   }
 
-  if (viewId === 'practice') refreshPracticeSession();
+  if (viewId === 'practice') refreshPracticeSession({ preserveProgress: true });
   if (viewId === 'library') renderLibrary();
   if (viewId === 'sheets') renderSheets();
   if (viewId === 'dashboard') renderHubMap('overview');
@@ -4548,14 +4679,6 @@ document.getElementById('pref-assistant')?.addEventListener('change', () => {
   currentUser.preferences.assistantEnabled = document.getElementById('pref-assistant').checked;
   persistCurrentUser();
   syncAssistantVisibility();
-});
-
-document.getElementById('practice-difficulty')?.addEventListener('change', () => {
-  stopPracticeRun();
-  if (!practiceOverrideSource) {
-    practiceChordOverride = null;
-    practiceOverrideLabel = null;
-  }
 });
 
 document.addEventListener('keydown', (event) => {
@@ -4673,11 +4796,14 @@ Object.assign(window, {
   setPracticeMode,
   setPracticeOrder,
   nudgeTranspose,
+  togglePracticeAnds,
+  nudgePracticeBpm,
   refreshPracticeSession,
   openPractice,
   logCurrentPractice,
   togglePracticeRun,
   completePracticeSession,
+  shiftPracticeChordPage,
   toggleShellRail,
   togglePracticeFullscreen,
   appendPracticeChord,

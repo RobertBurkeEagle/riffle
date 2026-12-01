@@ -13,27 +13,49 @@ const FLAT_TO_SHARP = { Db: 'C#', Eb: 'D#', Gb: 'F#', Ab: 'G#', Bb: 'A#' };
 export const PRACTICE_CHORD_PAGE_SIZE = 4;
 
 /**
+ * @param {string[]} chords
+ * @param {number} [pageSize]
+ */
+export function practiceChordPageCount(chords, pageSize = PRACTICE_CHORD_PAGE_SIZE) {
+  const n = Array.isArray(chords) ? chords.length : 0;
+  if (!n) return 0;
+  return Math.ceil(n / Math.max(1, pageSize | 0));
+}
+
+/**
  * Slice a progression into a page of up to 4 chords plus an optional next-chord preview.
  * @param {string[]} chords
  * @param {number} activeIndex
  * @param {number} [pageSize]
- * @returns {{ pageStart: number, page: string[], activeInPage: number, preview: string|null }}
+ * @param {number|null} [pageStartOverride] force a page start (snapped to pageSize)
+ * @returns {{ pageStart: number, page: string[], activeInPage: number, preview: string|null, pageCount: number }}
  */
-export function practiceChordPage(chords, activeIndex, pageSize = PRACTICE_CHORD_PAGE_SIZE) {
+export function practiceChordPage(
+  chords,
+  activeIndex,
+  pageSize = PRACTICE_CHORD_PAGE_SIZE,
+  pageStartOverride = null
+) {
   const list = Array.isArray(chords) ? chords : [];
   const n = list.length;
-  if (!n) return { pageStart: 0, page: [], activeInPage: 0, preview: null };
+  if (!n) return { pageStart: 0, page: [], activeInPage: -1, preview: null, pageCount: 0 };
 
   const size = Math.max(1, pageSize | 0);
   const idx = ((Number(activeIndex) || 0) % n + n) % n;
-  const pageStart = Math.floor(idx / size) * size;
+  const maxStart = Math.floor((n - 1) / size) * size;
+  const autoStart = Math.floor(idx / size) * size;
+  let pageStart = pageStartOverride == null ? autoStart : Number(pageStartOverride);
+  if (!Number.isFinite(pageStart)) pageStart = autoStart;
+  pageStart = Math.max(0, Math.min(maxStart, Math.floor(pageStart / size) * size));
   const page = list.slice(pageStart, pageStart + size);
   const previewIndex = pageStart + size;
+  const onPage = idx >= pageStart && idx < pageStart + size;
   return {
     pageStart,
     page,
-    activeInPage: idx - pageStart,
-    preview: previewIndex < n ? list[previewIndex] : null
+    activeInPage: onPage ? idx - pageStart : -1,
+    preview: previewIndex < n ? list[previewIndex] : null,
+    pageCount: practiceChordPageCount(list, size)
   };
 }
 
@@ -288,15 +310,18 @@ function escapeAttr(s) {
   return escapeHtml(s).replace(/'/g, '&#39;');
 }
 
+/** Default diagram size for primary practice / lesson rows. */
+export const DEFAULT_PRACTICE_DIAGRAM_SIZE = 'lg';
+
 /**
- * Row of mini diagrams for a progression.
+ * Row of diagrams for a progression (Practice Room sizing by default).
  * @param {string[]} symbols
  * @param {number} activeIndex
  * @param {(symbol: string) => object|null} lookup
- * @param {{ size?: 'sm'|'md', paged?: boolean }} [opts]
+ * @param {{ size?: 'sm'|'md'|'lg', paged?: boolean }} [opts]
  */
 export function renderChordDiagramRow(symbols, activeIndex, lookup, opts = {}) {
-  const size = opts.size || 'sm';
+  const size = opts.size || DEFAULT_PRACTICE_DIAGRAM_SIZE;
   if (opts.paged) {
     return renderPracticeChordWindow(symbols, activeIndex, lookup, { size });
   }
@@ -310,19 +335,26 @@ export function renderChordDiagramRow(symbols, activeIndex, lookup, opts = {}) {
       });
     })
     .join('');
-  return `<div class="chord-diagram-row" role="list">${items}</div>`;
+  return `<div class="chord-diagram-row chord-diagram-row--practice" role="list">${items}</div>`;
 }
 
 /**
  * Practice-room window: up to 4 full diagrams + optional small faded next-chord preview.
+ * Full diagrams use a fixed 5-chord slot width and stay centered when fewer are shown.
  * @param {string[]} symbols
  * @param {number} activeIndex
  * @param {(symbol: string) => object|null} lookup
- * @param {{ size?: 'sm'|'md' }} [opts]
+ * @param {{ size?: 'sm'|'md'|'lg', pageStart?: number|null }} [opts]
  */
 export function renderPracticeChordWindow(symbols, activeIndex, lookup, opts = {}) {
-  const size = opts.size || 'sm';
-  const { page, activeInPage, preview } = practiceChordPage(symbols, activeIndex);
+  const size = opts.size || DEFAULT_PRACTICE_DIAGRAM_SIZE;
+  const pageStart = opts.pageStart == null ? null : opts.pageStart;
+  const { page, activeInPage, preview } = practiceChordPage(
+    symbols,
+    activeIndex,
+    PRACTICE_CHORD_PAGE_SIZE,
+    pageStart
+  );
   const items = page
     .map((symbol, i) =>
       renderChordDiagramHtml(lookup(symbol), {
