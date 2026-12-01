@@ -37,7 +37,7 @@
         }
     </script>
     <script src="vendor/lucide.min.js"></script>
-    <link rel="stylesheet" href="css/corridor.css?v=sheets2">
+    <link rel="stylesheet" href="css/corridor.css?v=rail-overlay1">
     <style>
         input[type=number]::-webkit-inner-spin-button,
         input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
@@ -168,26 +168,32 @@
 
     <!-- App Shell -->
     <div id="app-shell" class="corridor-fluid">
-    <aside id="shell-rail" class="shell-rail">
-        <div class="h-16 flex items-center px-6 border-b border-app-border">
-            <i data-lucide="guitar" class="text-app-accent w-6 h-6 mr-3"></i>
-            <h1 class="font-display font-bold text-xl">Riffle</h1>
+    <aside id="shell-rail" class="shell-rail is-collapsed">
+        <div class="shell-rail-brand h-16 flex items-center px-3 border-b border-app-border gap-2">
+            <button type="button" id="shell-rail-toggle" onclick="toggleShellRail()" class="shell-rail-toggle" aria-label="Expand navigation" aria-expanded="false" title="Toggle navigation">
+                <i data-lucide="panel-left" class="w-5 h-5" aria-hidden="true"></i>
+            </button>
+            <i data-lucide="guitar" class="text-app-accent w-6 h-6 shell-rail-mark" aria-hidden="true"></i>
+            <h1 class="font-display font-bold text-xl shell-rail-label">Riffle</h1>
         </div>
         <nav class="flex-1 overflow-y-auto py-6 px-3 space-y-1">
             <button id="nav-dashboard" onclick="switchView('dashboard')" class="nav-link w-full flex items-center px-3 py-2.5 text-sm font-medium rounded-md text-app-accent bg-app-field">
-                <i data-lucide="layout-dashboard" class="w-5 h-5 mr-3"></i>Overview
+                <i data-lucide="layout-dashboard" class="w-5 h-5 mr-3"></i><span class="shell-rail-label">Overview</span>
             </button>
             <button id="nav-profile" onclick="switchView('profile')" class="nav-link w-full flex items-center px-3 py-2.5 text-sm font-medium rounded-md text-app-muted hover:text-app-text hover:bg-app-field">
-                <i data-lucide="user-cog" class="w-5 h-5 mr-3"></i>Preferences
+                <i data-lucide="user-cog" class="w-5 h-5 mr-3"></i><span class="shell-rail-label">Preferences</span>
             </button>
             <button id="nav-roadmap" onclick="switchView('roadmap')" class="nav-link w-full flex items-center px-3 py-2.5 text-sm font-medium rounded-md text-app-muted hover:text-app-text hover:bg-app-field">
-                <i data-lucide="map" class="w-5 h-5 mr-3"></i>Roadmap
+                <i data-lucide="map" class="w-5 h-5 mr-3"></i><span class="shell-rail-label">Roadmap</span>
             </button>
             <button id="nav-library" onclick="switchView('library')" class="nav-link w-full flex items-center px-3 py-2.5 text-sm font-medium rounded-md text-app-muted hover:text-app-text hover:bg-app-field">
-                <i data-lucide="library" class="w-5 h-5 mr-3"></i>Chords
+                <i data-lucide="library" class="w-5 h-5 mr-3"></i><span class="shell-rail-label">Chords</span>
+            </button>
+            <button id="nav-sheets" onclick="switchView('sheets')" class="nav-link w-full flex items-center px-3 py-2.5 text-sm font-medium rounded-md text-app-muted hover:text-app-text hover:bg-app-field">
+                <i data-lucide="scroll-text" class="w-5 h-5 mr-3"></i><span class="shell-rail-label">Sheets</span>
             </button>
             <button id="nav-practice" onclick="switchView('practice')" class="nav-link w-full flex items-center px-3 py-2.5 text-sm font-medium rounded-md text-app-muted hover:text-app-text hover:bg-app-field">
-                <i data-lucide="music" class="w-5 h-5 mr-3"></i>Practice Room
+                <i data-lucide="music" class="w-5 h-5 mr-3"></i><span class="shell-rail-label">Practice Room</span>
             </button>
         </nav>
         <div class="shell-rail-footer p-4 border-t border-app-border">
@@ -196,12 +202,12 @@
                     <div class="w-8 h-8 rounded-full bg-app-border flex items-center justify-center text-app-muted flex-shrink-0">
                         <i data-lucide="user" class="w-4 h-4"></i>
                     </div>
-                    <div class="ml-3 min-w-0">
+                    <div class="ml-3 min-w-0 shell-rail-label">
                         <p id="sidebar-name" class="text-sm font-medium truncate">—</p>
                         <p id="sidebar-plan" class="text-xs text-app-muted truncate">Local profile</p>
                     </div>
                 </div>
-                <button onclick="signOut()" type="button" aria-label="Sign out" class="text-app-muted hover:text-app-text p-2 rounded hover:bg-app-field">
+                <button id="shell-rail-logout" onclick="signOut()" type="button" aria-label="Sign out" class="shell-rail-logout text-app-muted hover:text-app-text p-2 rounded hover:bg-app-field">
                     <i data-lucide="log-out" class="w-4 h-4"></i>
                 </button>
             </div>
@@ -572,59 +578,168 @@
                 </div>
             </div>
 
-            <div class="mt-6 bg-app-card border border-app-border rounded-lg p-4 library-sheets">
-                <div class="flex items-center justify-between gap-3">
-                    <h3 class="font-medium text-sm text-app-muted uppercase tracking-wider">Sheet music</h3>
-                    <span id="library-count" class="text-sm text-app-muted">0</span>
+        </section>
+
+        <!-- Sheet Music -->
+        <section id="sheets" class="view-section hidden sheets-room">
+            <header class="sheets-header mb-4">
+                <div>
+                    <h2 class="font-serif text-3xl font-semibold tracking-tightest">Sheet Music</h2>
+                    <p class="text-app-muted mt-1">Import charts and scans, extract chords, edit mistakes, and turn songs into practice.</p>
                 </div>
-                <p class="text-sm text-app-muted">Import a chart or scan, review extracted chords, then practice changes.</p>
-                <div class="flex flex-wrap gap-2">
-                    <label class="btn-secondary text-sm cursor-pointer">
+                <div id="sheets-stats" class="sheets-stats" aria-live="polite"></div>
+            </header>
+
+            <div class="sheets-toolbar bg-app-card border border-app-border rounded-lg p-4 mb-4">
+                <div class="flex flex-wrap gap-2 items-center">
+                    <label class="btn-primary text-sm cursor-pointer">
                         Import file
-                        <input id="library-file-input" type="file" accept=".txt,.pdf,.png,.jpg,.jpeg,image/*,application/pdf,text/plain" class="hidden" onchange="importLibraryFile(event)">
+                        <input id="library-file-input" type="file" accept=".txt,.pdf,.png,.jpg,.jpeg,.webp,image/*,application/pdf,text/plain" class="hidden" onchange="importLibraryFile(event)">
                     </label>
                     <button type="button" onclick="toggleLibraryPaste()" class="btn-secondary text-sm">Paste chart</button>
+                    <button type="button" onclick="createLibraryNote()" class="btn-secondary text-sm">New note</button>
+                    <div class="sheets-toolbar-spacer"></div>
+                    <label class="sr-only" for="sheets-search">Search sheets</label>
+                    <input id="sheets-search" type="search" placeholder="Search title, tags, chords…"
+                           oninput="onSheetsQueryChange()"
+                           class="field-input sheets-search border border-app-border rounded-md px-3 py-2 text-sm">
+                    <label class="sr-only" for="sheets-filter">Filter</label>
+                    <select id="sheets-filter" onchange="onSheetsQueryChange()" class="field-input border border-app-border rounded-md px-3 py-2 text-sm">
+                        <option value="all">All sheets</option>
+                        <option value="chords">With chords</option>
+                        <option value="favorites">Favorites</option>
+                        <option value="text">Text charts</option>
+                        <option value="image">Images</option>
+                        <option value="pdf">PDFs</option>
+                        <option value="note">Notes</option>
+                    </select>
+                    <label class="sr-only" for="sheets-sort">Sort</label>
+                    <select id="sheets-sort" onchange="onSheetsQueryChange()" class="field-input border border-app-border rounded-md px-3 py-2 text-sm">
+                        <option value="updated">Recently updated</option>
+                        <option value="created">Newest</option>
+                        <option value="title">Title A–Z</option>
+                    </select>
                 </div>
-                <div id="library-paste-panel" class="hidden space-y-2">
+                <div id="library-paste-panel" class="hidden sheets-paste mt-3 space-y-2">
                     <input id="library-paste-title" type="text" class="field-input w-full border border-app-border rounded-md px-3 py-2 text-sm" placeholder="Title">
                     <textarea id="library-paste-text" rows="5" class="field-input w-full border border-app-border rounded-md px-3 py-2 text-sm" placeholder="Paste chord chart text…"></textarea>
-                    <button type="button" onclick="importLibraryPaste()" class="btn-primary text-sm">Save &amp; extract</button>
-                </div>
-                <p id="library-status" class="text-sm text-app-muted"></p>
-                <div id="library-review" class="hidden border border-app-border rounded-lg p-3 bg-app-field">
-                    <p class="text-sm font-medium">Review extracted chords</p>
-                    <p id="library-review-title" class="text-xs text-app-muted mt-1"></p>
-                    <div id="library-review-list" class="library-review-list"></div>
-                    <div class="library-item__actions">
-                        <button type="button" onclick="addLibraryReviewChord()" class="btn-secondary text-sm">Add chord</button>
-                        <button type="button" onclick="acceptLibraryReview()" class="btn-primary text-sm">Accept into bank</button>
-                        <button type="button" onclick="cancelLibraryReview()" class="btn-secondary text-sm">Cancel</button>
+                    <div class="flex flex-wrap gap-2">
+                        <button type="button" onclick="importLibraryPaste()" class="btn-primary text-sm">Save &amp; extract</button>
+                        <button type="button" onclick="toggleLibraryPaste()" class="btn-secondary text-sm">Cancel</button>
                     </div>
                 </div>
-                <ul id="library-list" class="space-y-3"></ul>
+                <p id="library-status" class="text-sm text-app-muted mt-2"></p>
+            </div>
+
+            <div class="sheets-layout">
+                <aside class="sheets-list-panel bg-app-card border border-app-border rounded-lg">
+                    <div class="sheets-list-head">
+                        <h3 class="font-medium text-sm text-app-muted uppercase tracking-wider">Library</h3>
+                        <span id="library-count" class="text-sm text-app-muted">0</span>
+                    </div>
+                    <ul id="library-list" class="sheets-list"></ul>
+                </aside>
+
+                <div class="sheets-detail-panel bg-app-card border border-app-border rounded-lg">
+                    <div id="sheets-empty" class="sheets-empty">
+                        <p class="font-serif text-2xl font-semibold tracking-tightest">Your song library</p>
+                        <p class="text-app-muted mt-2 max-w-md">Import a PDF, photo, or pasted chart. Riffle extracts chords, lets you correct them, saves everything to this profile, and opens Practice Room drills for the changes.</p>
+                        <div class="flex flex-wrap gap-2 mt-4 justify-center">
+                            <label class="btn-primary text-sm cursor-pointer">
+                                Import your first sheet
+                                <input type="file" accept=".txt,.pdf,.png,.jpg,.jpeg,.webp,image/*,application/pdf,text/plain" class="hidden" onchange="importLibraryFile(event)">
+                            </label>
+                            <button type="button" onclick="toggleLibraryPaste()" class="btn-secondary text-sm">Paste a chart</button>
+                        </div>
+                    </div>
+
+                    <div id="sheets-detail" class="sheets-detail hidden">
+                        <div class="sheets-detail-top">
+                            <div class="min-w-0 flex-1">
+                                <input id="sheets-title-input" type="text" class="field-input sheets-title-input border border-app-border rounded-md px-3 py-2 text-lg font-semibold w-full"
+                                       onchange="saveSelectedSheetMeta()">
+                                <p id="sheets-meta-line" class="text-xs text-app-muted mt-1"></p>
+                            </div>
+                            <div class="sheets-detail-actions">
+                                <button type="button" id="sheets-favorite-btn" onclick="toggleSelectedSheetFavorite()" class="btn-secondary text-sm" aria-pressed="false">Favorite</button>
+                                <button type="button" onclick="duplicateSelectedSheet()" class="btn-secondary text-sm">Duplicate</button>
+                                <button type="button" onclick="removeSelectedSheet()" class="btn-secondary text-sm">Delete</button>
+                            </div>
+                        </div>
+
+                        <div class="sheets-detail-grid">
+                            <div class="sheets-preview-block">
+                                <p class="text-xs text-app-muted uppercase tracking-wider mb-2">Preview</p>
+                                <div id="sheets-preview" class="sheets-preview"></div>
+                                <label class="block text-xs text-app-muted uppercase tracking-wider mt-3 mb-2" for="sheets-notes-input">Notes</label>
+                                <textarea id="sheets-notes-input" rows="3" class="field-input w-full border border-app-border rounded-md px-3 py-2 text-sm"
+                                          placeholder="Capo, feel, arrangement notes…"
+                                          onchange="saveSelectedSheetMeta()"></textarea>
+                                <label class="block text-xs text-app-muted uppercase tracking-wider mt-3 mb-2" for="sheets-tags-input">Tags</label>
+                                <input id="sheets-tags-input" type="text" class="field-input w-full border border-app-border rounded-md px-3 py-2 text-sm"
+                                       placeholder="acoustic, worship, easy — comma separated"
+                                       onchange="saveSelectedSheetMeta()">
+                            </div>
+
+                            <div class="sheets-chords-block">
+                                <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                                    <p class="text-xs text-app-muted uppercase tracking-wider">Chords</p>
+                                    <div class="flex flex-wrap gap-2">
+                                        <button type="button" onclick="reextractSelectedSheet()" class="btn-secondary text-sm">Extract / edit</button>
+                                        <button type="button" id="sheets-practice-btn" onclick="practiceSelectedSheet()" class="btn-primary text-sm" disabled>Practice changes</button>
+                                    </div>
+                                </div>
+                                <div id="sheets-chord-chips" class="sheets-chord-chips"></div>
+                                <div id="library-review" class="hidden sheets-review mt-3">
+                                    <p class="text-sm font-medium">Review extracted chords</p>
+                                    <p id="library-review-title" class="text-xs text-app-muted mt-1"></p>
+                                    <div id="library-review-list" class="library-review-list"></div>
+                                    <div class="library-item__actions">
+                                        <button type="button" onclick="addLibraryReviewChord()" class="btn-secondary text-sm">Add chord</button>
+                                        <button type="button" onclick="acceptLibraryReview()" class="btn-primary text-sm">Accept into bank</button>
+                                        <button type="button" onclick="cancelLibraryReview()" class="btn-secondary text-sm">Cancel</button>
+                                    </div>
+                                </div>
+                                <div class="sheets-detail-actions mt-3">
+                                    <button type="button" id="sheets-bank-btn" onclick="acceptSelectedSheetToBank()" class="btn-secondary text-sm" disabled>Add chords to bank</button>
+                                    <button type="button" onclick="openSelectedSheetChart()" class="btn-secondary text-sm">Edit chart text</button>
+                                </div>
+                                <div id="sheets-chart-editor" class="hidden mt-3 space-y-2">
+                                    <textarea id="sheets-chart-text" rows="8" class="field-input w-full border border-app-border rounded-md px-3 py-2 text-sm font-mono"></textarea>
+                                    <div class="flex flex-wrap gap-2">
+                                        <button type="button" onclick="saveSelectedSheetChart()" class="btn-primary text-sm">Save chart &amp; re-extract</button>
+                                        <button type="button" onclick="closeSelectedSheetChart()" class="btn-secondary text-sm">Close</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
             </div>
         </section>
 
         <!-- Practice Room -->
-        <section id="practice" class="view-section hidden max-w-3xl mx-auto">
-            <header class="mb-8">
-                <h2 class="font-serif text-3xl font-semibold tracking-tightest">Practice Room</h2>
-                <p class="text-app-muted mt-2">Timed drills with metronome — start, play along, complete to log.</p>
+        <section id="practice" class="view-section hidden practice-room">
+            <header class="practice-room-header mb-4 flex flex-wrap items-end justify-between gap-3">
+                <div>
+                    <h2 class="font-serif text-3xl font-semibold tracking-tightest">Practice Room</h2>
+                    <p class="text-app-muted mt-1">Timed drills with metronome — start, play along, complete to log.</p>
+                </div>
             </header>
 
-            <div class="bg-app-card border border-app-border rounded-lg p-6 space-y-6">
-                <div class="flex flex-wrap gap-3">
+            <div class="practice-room-card bg-app-card border border-app-border rounded-lg p-5 sm:p-6 space-y-5">
+                <div class="flex flex-wrap gap-3 items-center">
                     <button type="button" id="practice-mode-chord" onclick="setPracticeMode('chord')" class="px-4 py-2 rounded-md text-sm font-medium bg-app-accent text-white">Chord transitions</button>
                     <button type="button" id="practice-mode-strum" onclick="setPracticeMode('strum')" class="px-4 py-2 rounded-md text-sm font-medium border border-app-border text-app-muted hover:text-app-text">Strumming</button>
-                </div>
-                <div id="practice-order-controls" class="practice-order-controls hidden">
-                    <span class="text-xs text-app-muted uppercase tracking-wider">Order</span>
-                    <button type="button" id="practice-order-sequence" onclick="setPracticeOrder('sequence')" class="btn-secondary text-sm is-active">In order</button>
-                    <button type="button" id="practice-order-random" onclick="setPracticeOrder('random')" class="btn-secondary text-sm">Random</button>
-                    <p id="practice-override-label" class="text-sm text-app-muted w-full"></p>
+                    <div id="practice-order-controls" class="practice-order-controls hidden">
+                        <span class="text-xs text-app-muted uppercase tracking-wider">Order</span>
+                        <button type="button" id="practice-order-sequence" onclick="setPracticeOrder('sequence')" class="btn-secondary text-sm is-active">In order</button>
+                        <button type="button" id="practice-order-random" onclick="setPracticeOrder('random')" class="btn-secondary text-sm">Random</button>
+                    </div>
+                    <p id="practice-override-label" class="text-sm text-app-muted"></p>
                 </div>
 
-                <div class="grid sm:grid-cols-2 gap-4">
+                <div class="grid sm:grid-cols-3 gap-4">
                     <div>
                         <label class="block text-xs text-app-muted uppercase tracking-wider mb-2" for="practice-difficulty">Difficulty</label>
                         <select id="practice-difficulty" onchange="refreshPracticeSession()" class="field-input w-full border border-app-border rounded-md px-3 py-2.5 text-sm">
@@ -642,20 +757,27 @@
                         </div>
                         <p id="practice-transpose-hint" class="text-xs text-app-muted mt-2 hidden">Transpose clamped to ±6 semitones.</p>
                     </div>
+                    <div>
+                        <label class="block text-xs text-app-muted uppercase tracking-wider mb-2" for="practice-bpm-input">BPM</label>
+                        <input id="practice-bpm-input" type="number" min="40" max="180" value="85"
+                               onchange="onPracticeBpmChange()"
+                               class="field-input w-24 border border-app-border rounded-md px-2 py-2.5 text-sm text-center">
+                        <span id="practice-bpm" class="hidden">85 BPM</span>
+                    </div>
                 </div>
 
-                <div class="flex flex-wrap items-center gap-3">
-                    <label class="text-xs text-app-muted uppercase tracking-wider" for="practice-bpm-input">BPM</label>
-                    <input id="practice-bpm-input" type="number" min="40" max="180" value="85"
-                           onchange="onPracticeBpmChange()"
-                           class="field-input w-16 border border-app-border rounded-md px-2 py-1.5 text-sm text-center">
-                    <span id="practice-bpm" class="hidden">85 BPM</span>
+                <div id="practice-stage-shell" class="practice-stage-shell">
+                    <div class="practice-stage-toolbar">
+                        <button type="button" id="practice-fullscreen-btn" onclick="togglePracticeFullscreen()" class="btn-secondary text-sm" aria-pressed="false">
+                            <i data-lucide="maximize" class="w-4 h-4 inline-block mr-1" aria-hidden="true"></i>
+                            <span id="practice-fullscreen-label">Full screen</span>
+                        </button>
+                    </div>
+                    <div id="practice-stage" class="practice-stage-canvas flex items-center justify-center py-10 bg-app-field rounded-lg border border-app-border min-h-[18rem]"></div>
                 </div>
-
-                <div id="practice-stage" class="flex items-center justify-center py-8 bg-app-field rounded-lg border border-app-border min-h-[12rem]"></div>
                 <p id="practice-status" class="text-sm text-app-muted text-center">Ready — press Start to begin a timed session.</p>
 
-                <div class="grid grid-cols-3 gap-3">
+                <div class="grid grid-cols-3 gap-3 max-w-3xl mx-auto w-full">
                     <button type="button" id="practice-start-btn" onclick="togglePracticeRun()" class="btn-primary">
                         Start
                     </button>
@@ -665,6 +787,27 @@
                     <button type="button" onclick="logCurrentPractice()" class="btn-secondary text-app-muted text-sm">
                         Log only
                     </button>
+                </div>
+
+                <div id="practice-chord-tray" class="practice-chord-tray">
+                    <div class="practice-tray-block">
+                        <div class="flex items-center justify-between gap-2 mb-2">
+                            <p class="text-xs text-app-muted uppercase tracking-wider">Available chords</p>
+                            <p class="text-xs text-app-muted">Drag into the exercise (duplicates allowed)</p>
+                        </div>
+                        <div id="practice-palette" class="practice-palette" aria-label="Chord palette"></div>
+                    </div>
+                    <div class="practice-tray-block">
+                        <div class="flex items-center justify-between gap-2 mb-2">
+                            <p class="text-xs text-app-muted uppercase tracking-wider">Exercise order</p>
+                            <button type="button" class="btn-secondary text-sm" onclick="clearPracticeSequence()">Clear</button>
+                        </div>
+                        <div id="practice-sequence"
+                             class="practice-sequence"
+                             aria-label="Exercise chord order"
+                             ondragover="onPracticeSeqDragOver(event)"
+                             ondrop="onPracticeSeqDrop(event)"></div>
+                    </div>
                 </div>
             </div>
         </section>

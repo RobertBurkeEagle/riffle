@@ -62,8 +62,12 @@ import {
 } from './domain/chord-catalog.js';
 import {
   addLibraryItem,
-  listLibraryItems,
+  getLibraryItem,
+  updateLibraryItem,
   deleteLibraryItem,
+  duplicateLibraryItem,
+  queryLibraryItems,
+  libraryStats,
   acceptChords,
   sanitizeReviewSymbols,
   extractChords,
@@ -113,6 +117,12 @@ let practiceChordOverride = null;
 let practiceOverrideSource = null;
 let practiceOverrideLabel = null;
 let practiceProgressionOrder = 'sequence';
+/** @type {string[]} unique chords available to drag into the exercise */
+let practicePalette = [];
+/** @type {{ source: 'palette'|'sequence', symbol: string, index?: number }|null} */
+let practiceTrayDrag = null;
+let practiceFullscreen = false;
+let railCollapsed = true;
 /** @type {string[]} */
 let bankSelectionOrdered = [];
 let bankDragSymbol = null;
@@ -124,6 +134,11 @@ let finderShowNoteLabels = false;
 let finderQualityFilter = 'popular';
 /** @type {{ itemId: string, title: string, symbols: string[] }|null} */
 let libraryReview = null;
+/** @type {string|null} */
+let selectedSheetId = null;
+let sheetsQuery = '';
+let sheetsFilter = 'all';
+let sheetsSort = 'updated';
 let promptRefreshTimer = null;
 let activeDialogId = null;
 let dialogReturnFocus = null;
@@ -1261,6 +1276,248 @@ function syncPracticeOrderControls() {
   }
 }
 
+function uniqueSymbols(list) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of list || []) {
+    const symbol = String(raw || '').trim();
+    if (!symbol || seen.has(symbol)) continue;
+    seen.add(symbol);
+    out.push(symbol);
+  }
+  return out;
+}
+
+function bankSymbols() {
+  return uniqueSymbols(
+    (currentUser?.chordBank || []).map((entry) => entry.symbol || entry.normalized || entry)
+  );
+}
+
+function ensurePracticePalette(extra = []) {
+  practicePalette = uniqueSymbols([
+    ...practicePalette,
+    ...bankSymbols(),
+    ...(practiceChordOverride || []),
+    ...extra
+  ]);
+}
+
+function commitPracticeSequence(next) {
+  stopPracticeRun();
+  const sequence = Array.isArray(next) ? next.slice() : [];
+  practiceChordOverride = sequence.length ? sequence : null;
+  if (practiceChordOverride) {
+    practiceOverrideSource = practiceOverrideSource || 'custom';
+    practiceOverrideLabel =
+      practiceOverrideLabel ||
+      (practiceOverrideSource === 'chord-bank'
+        ? 'Chord bank drill'
+        : practiceOverrideSource === 'song'
+          ? 'Sheet music drill'
+          : 'Custom chord drill');
+  } else {
+    practiceOverrideSource = null;
+    practiceOverrideLabel = null;
+  }
+  ensurePracticePalette();
+  syncPracticeOrderControls();
+  refreshPracticeSession();
+}
+
+function renderPracticeTray() {
+  const paletteEl = document.getElementById('practice-palette');
+  const sequenceEl = document.getElementById('practice-sequence');
+  if (!paletteEl || !sequenceEl) return;
+
+  ensurePracticePalette(practiceSession?.chordProgression || []);
+  const sequence =
+    Array.isArray(practiceChordOverride) && practiceChordOverride.length
+      ? practiceChordOverride
+      : practiceSession?.chordProgression || [];
+
+  if (!practicePalette.length) {
+    paletteEl.innerHTML =
+      '<span class="practice-tray-empty">Add chords from your chord bank to use them here.</span>';
+  } else {
+    paletteEl.innerHTML = practicePalette
+      .map(
+        (symbol) => `
+        <button type="button" class="practice-tray-chip" draggable="true"
+                data-symbol="${escapeAttrHtml(symbol)}"
+                ondragstart="onPracticePaletteDragStart(event)"
+                ondragend="onPracticeTrayDragEnd(event)"
+                onclick="appendPracticeChord('${escapeJsString(symbol)}')"
+                title="Drag or click to add">${escapeHtmlText(symbol)}</button>`
+      )
+      .join('');
+  }
+
+  if (!sequence.length) {
+    sequenceEl.innerHTML =
+      '<span class="practice-tray-empty">Drop chords here to build the exercise order.</span>';
+  } else {
+    sequenceEl.innerHTML = sequence
+      .map(
+        (symbol, index) => `
+        <div class="practice-tray-chip practice-tray-chip--seq" draggable="true"
+             data-symbol="${escapeAttrHtml(symbol)}" data-index="${index}"
+             ondragstart="onPracticeSeqDragStart(event)"
+             ondragover="onPracticeSeqItemDragOver(event)"
+             ondrop="onPracticeSeqItemDrop(event)"
+             ondragend="onPracticeTrayDragEnd(event)">
+          <span>${escapeHtmlText(symbol)}</span>
+          <button type="button" class="practice-tray-chip__remove" aria-label="Remove ${escapeAttrHtml(symbol)}"
+                  onclick="event.stopPropagation(); removePracticeChordAt(${index})">×</button>
+        </div>`
+      )
+      .join('');
+  }
+}
+
+function appendPracticeChord(symbol) {
+  const sequence =
+    Array.isArray(practiceChordOverride) && practiceChordOverride.length
+      ? practiceChordOverride.slice()
+      : (practiceSession?.chordProgression || []).slice();
+  sequence.push(symbol);
+  commitPracticeSequence(sequence);
+}
+
+function removePracticeChordAt(index) {
+  const sequence =
+    Array.isArray(practiceChordOverride) && practiceChordOverride.length
+      ? practiceChordOverride.slice()
+      : (practiceSession?.chordProgression || []).slice();
+  if (index < 0 || index >= sequence.length) return;
+  sequence.splice(index, 1);
+  commitPracticeSequence(sequence);
+}
+
+function clearPracticeSequence() {
+  commitPracticeSequence([]);
+}
+
+function onPracticePaletteDragStart(event) {
+  const symbol = event.currentTarget?.dataset?.symbol;
+  if (!symbol) return;
+  practiceTrayDrag = { source: 'palette', symbol };
+  event.currentTarget?.classList.add('is-dragging');
+  event.dataTransfer?.setData('text/plain', JSON.stringify(practiceTrayDrag));
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'copyMove';
+}
+
+function onPracticeSeqDragStart(event) {
+  const symbol = event.currentTarget?.dataset?.symbol;
+  const index = Number(event.currentTarget?.dataset?.index);
+  if (!symbol || !Number.isFinite(index)) return;
+  practiceTrayDrag = { source: 'sequence', symbol, index };
+  event.currentTarget?.classList.add('is-dragging');
+  event.dataTransfer?.setData('text/plain', JSON.stringify(practiceTrayDrag));
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+}
+
+function onPracticeTrayDragEnd(event) {
+  event.currentTarget?.classList.remove('is-dragging');
+  practiceTrayDrag = null;
+}
+
+function onPracticeSeqDragOver(event) {
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+}
+
+function readPracticeTrayDrag(event) {
+  if (practiceTrayDrag) return practiceTrayDrag;
+  try {
+    return JSON.parse(event.dataTransfer?.getData('text/plain') || '');
+  } catch {
+    const symbol = event.dataTransfer?.getData('text/plain');
+    return symbol ? { source: 'palette', symbol } : null;
+  }
+}
+
+function onPracticeSeqDrop(event) {
+  event.preventDefault();
+  const drag = readPracticeTrayDrag(event);
+  if (!drag?.symbol) return;
+  const sequence =
+    Array.isArray(practiceChordOverride) && practiceChordOverride.length
+      ? practiceChordOverride.slice()
+      : (practiceSession?.chordProgression || []).slice();
+  if (drag.source === 'sequence' && Number.isFinite(drag.index)) {
+    const [item] = sequence.splice(drag.index, 1);
+    sequence.push(item);
+  } else {
+    sequence.push(drag.symbol);
+  }
+  commitPracticeSequence(sequence);
+}
+
+function onPracticeSeqItemDragOver(event) {
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+}
+
+function onPracticeSeqItemDrop(event) {
+  event.preventDefault();
+  event.stopPropagation();
+  const drag = readPracticeTrayDrag(event);
+  const targetIndex = Number(event.currentTarget?.dataset?.index);
+  if (!drag?.symbol || !Number.isFinite(targetIndex)) return;
+  const sequence =
+    Array.isArray(practiceChordOverride) && practiceChordOverride.length
+      ? practiceChordOverride.slice()
+      : (practiceSession?.chordProgression || []).slice();
+
+  if (drag.source === 'sequence' && Number.isFinite(drag.index)) {
+    const from = drag.index;
+    if (from === targetIndex) return;
+    const [item] = sequence.splice(from, 1);
+    sequence.splice(targetIndex, 0, item);
+  } else {
+    sequence.splice(targetIndex, 0, drag.symbol);
+  }
+  commitPracticeSequence(sequence);
+}
+
+function toggleShellRail() {
+  railCollapsed = !railCollapsed;
+  const rail = document.getElementById('shell-rail');
+  const btn = document.getElementById('shell-rail-toggle');
+  rail?.classList.toggle('is-collapsed', railCollapsed);
+  if (btn) {
+    btn.setAttribute('aria-expanded', railCollapsed ? 'false' : 'true');
+    btn.setAttribute('aria-label', railCollapsed ? 'Expand navigation' : 'Collapse navigation');
+  }
+  lucide.createIcons();
+}
+
+function syncPracticeFullscreenUi() {
+  const shell = document.getElementById('practice-stage-shell');
+  const btn = document.getElementById('practice-fullscreen-btn');
+  const label = document.getElementById('practice-fullscreen-label');
+  shell?.classList.toggle('is-fullscreen', practiceFullscreen);
+  if (btn) btn.setAttribute('aria-pressed', practiceFullscreen ? 'true' : 'false');
+  if (label) label.textContent = practiceFullscreen ? 'Exit full screen' : 'Full screen';
+  const icon = btn?.querySelector('[data-lucide]');
+  if (icon) {
+    icon.setAttribute('data-lucide', practiceFullscreen ? 'minimize' : 'maximize');
+    lucide.createIcons();
+  }
+}
+
+function togglePracticeFullscreen(force) {
+  practiceFullscreen = typeof force === 'boolean' ? force : !practiceFullscreen;
+  syncPracticeFullscreenUi();
+}
+
+function exitPracticeFullscreenIfNeeded() {
+  if (!practiceFullscreen) return;
+  togglePracticeFullscreen(false);
+}
+
 function setPracticeMode(mode) {
   stopPracticeRun();
   practiceMode = mode;
@@ -1335,6 +1592,7 @@ function refreshPracticeSession() {
 
   syncPracticeOrderControls();
   renderPracticeStage();
+  renderPracticeTray();
   const status = document.getElementById('practice-status');
   if (status && !practiceRunning) {
     status.textContent = 'Ready — press Start to begin a timed session.';
@@ -1448,6 +1706,7 @@ function openPractice(
   { chords = null, bpm = null, source = null, label = null, order = 'sequence' } = {}
 ) {
   stopPracticeRun();
+  exitPracticeFullscreenIfNeeded();
   practiceMode = mode || 'chord';
   practiceChordOverride = Array.isArray(chords) && chords.length ? chords.slice() : null;
   practiceOverrideSource = practiceChordOverride ? source || 'custom' : null;
@@ -1462,6 +1721,7 @@ function openPractice(
           : null);
   practiceProgressionOrder = order === 'random' ? 'random' : 'sequence';
   practiceBpmOverride = bpm;
+  practicePalette = uniqueSymbols([...(practiceChordOverride || []), ...bankSymbols()]);
   syncPracticeModeButtons();
   syncPracticeOrderControls();
   switchView('practice');
@@ -2424,6 +2684,24 @@ function setLibraryStatus(message) {
   if (el) el.textContent = message || '';
 }
 
+function formatSheetDate(iso) {
+  if (!iso) return '';
+  try {
+    return new Date(iso).toLocaleDateString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric'
+    });
+  } catch {
+    return '';
+  }
+}
+
+function selectedSheet() {
+  if (!currentUser || !selectedSheetId) return null;
+  return getLibraryItem(currentUser.library || [], selectedSheetId);
+}
+
 function renderLibraryReview() {
   const panel = document.getElementById('library-review');
   const list = document.getElementById('library-review-list');
@@ -2451,44 +2729,170 @@ function renderLibraryReview() {
 
 function renderLibrary() {
   renderChordFinder();
-  ensureProfileShape();
+}
+
+function renderSheetsStats() {
+  const el = document.getElementById('sheets-stats');
+  if (!el || !currentUser) return;
+  const stats = libraryStats(currentUser.library || []);
+  el.innerHTML = `
+    <div class="sheets-stat"><strong>${stats.total}</strong><span>Sheets</span></div>
+    <div class="sheets-stat"><strong>${stats.withChords}</strong><span>With chords</span></div>
+    <div class="sheets-stat"><strong>${stats.favorites}</strong><span>Favorites</span></div>
+    <div class="sheets-stat"><strong>${stats.chordCount}</strong><span>Chord slots</span></div>
+  `;
+}
+
+function renderSheetsList() {
   const list = document.getElementById('library-list');
   const count = document.getElementById('library-count');
-  const items = listLibraryItems(currentUser?.library || []);
+  if (!list || !currentUser) return;
+  const items = queryLibraryItems(currentUser.library || [], {
+    query: sheetsQuery,
+    filter: sheetsFilter,
+    sort: sheetsSort
+  });
   if (count) count.textContent = String(items.length);
-  renderLibraryReview();
-  if (!list) return;
   if (!items.length) {
     list.innerHTML =
-      '<li class="text-sm text-app-muted">No sheets yet — import a file or paste a chart.</li>';
+      '<li class="text-sm text-app-muted p-3">No sheets match — import a file or clear filters.</li>';
     return;
+  }
+  if (selectedSheetId && !items.some((item) => item.id === selectedSheetId)) {
+    // keep selection even if filtered out; list just won't highlight it
+  } else if (!selectedSheetId && items[0]) {
+    selectedSheetId = items[0].id;
   }
   list.innerHTML = items
     .map((item) => {
-      const chords = Array.isArray(item.extractedChords) ? item.extractedChords : [];
-      const chordLine = chords.length
-        ? chords.map(escapeHtmlText).join(' · ')
-        : 'No chords accepted yet';
+      const chords = item.extractedChords || [];
+      const active = item.id === selectedSheetId ? ' is-active' : '';
+      const star = item.favorite ? '★ ' : '';
       return `
-        <li class="library-item" data-id="${escapeAttrHtml(item.id)}">
-          <div class="flex items-start justify-between gap-3">
-            <div>
-              <p class="font-medium">${escapeHtmlText(item.title)}</p>
-              <p class="text-xs text-app-muted mt-1">${escapeHtmlText(item.type)} · ${escapeHtmlText(chordLine)}</p>
+        <li>
+          <button type="button" class="sheets-list-item${active}" onclick="selectSheet('${escapeJsString(item.id)}')">
+            <div class="sheets-list-item__title">
+              <span>${star}${escapeHtmlText(item.title)}</span>
+              <span class="text-xs text-app-muted">${escapeHtmlText(item.type)}</span>
             </div>
-          </div>
-          <div class="library-item__actions">
-            <button type="button" class="btn-secondary text-sm" onclick="reextractLibraryItem('${escapeJsString(item.id)}')">Extract / edit</button>
-            <button type="button" class="btn-primary text-sm" onclick="practiceLibraryItem('${escapeJsString(item.id)}')" ${chords.length ? '' : 'disabled'}>Practice chord changes</button>
-            <button type="button" class="btn-secondary text-sm" onclick="removeLibrarySheet('${escapeJsString(item.id)}')">Delete</button>
-          </div>
+            <p class="sheets-list-item__meta">
+              ${
+                chords.length
+                  ? escapeHtmlText(chords.slice(0, 6).join(' · ')) + (chords.length > 6 ? '…' : '')
+                  : 'No chords yet'
+              }
+              · ${escapeHtmlText(formatSheetDate(item.updatedAt))}
+            </p>
+          </button>
         </li>`;
     })
     .join('');
 }
 
+function renderSheetsDetail() {
+  const empty = document.getElementById('sheets-empty');
+  const detail = document.getElementById('sheets-detail');
+  const item = selectedSheet();
+  if (!empty || !detail) return;
+  if (!item) {
+    empty.classList.remove('hidden');
+    detail.classList.add('hidden');
+    renderLibraryReview();
+    return;
+  }
+  empty.classList.add('hidden');
+  detail.classList.remove('hidden');
+
+  const titleInput = document.getElementById('sheets-title-input');
+  const notesInput = document.getElementById('sheets-notes-input');
+  const tagsInput = document.getElementById('sheets-tags-input');
+  const meta = document.getElementById('sheets-meta-line');
+  const favBtn = document.getElementById('sheets-favorite-btn');
+  const practiceBtn = document.getElementById('sheets-practice-btn');
+  const bankBtn = document.getElementById('sheets-bank-btn');
+  const preview = document.getElementById('sheets-preview');
+  const chips = document.getElementById('sheets-chord-chips');
+  const chords = item.extractedChords || [];
+
+  if (titleInput && document.activeElement !== titleInput) titleInput.value = item.title || '';
+  if (notesInput && document.activeElement !== notesInput) notesInput.value = item.notes || '';
+  if (tagsInput && document.activeElement !== tagsInput) {
+    tagsInput.value = (item.tags || []).join(', ');
+  }
+  if (meta) {
+    meta.textContent = `${item.type} · updated ${formatSheetDate(item.updatedAt)}${
+      item.lastExtractAt ? ` · extracted ${formatSheetDate(item.lastExtractAt)}` : ''
+    }`;
+  }
+  if (favBtn) {
+    favBtn.textContent = item.favorite ? 'Unfavorite' : 'Favorite';
+    favBtn.setAttribute('aria-pressed', item.favorite ? 'true' : 'false');
+    favBtn.classList.toggle('is-active', Boolean(item.favorite));
+  }
+  if (practiceBtn) practiceBtn.disabled = !chords.length;
+  if (bankBtn) bankBtn.disabled = !chords.length;
+
+  if (preview) {
+    if (item.mediaDataUrl && (item.type === 'image' || item.type === 'pdf')) {
+      if (item.type === 'image' || String(item.mediaDataUrl).startsWith('data:image')) {
+        preview.innerHTML = `<img src="${escapeAttrHtml(item.mediaDataUrl)}" alt="${escapeAttrHtml(item.title)}">`;
+      } else {
+        preview.innerHTML = `<p class="text-sm text-app-muted mb-2">Embedded PDF preview not available in-browser. Chart text from extract:</p><pre>${escapeHtmlText(item.textContent || '(no text extracted)')}</pre>`;
+      }
+    } else if (item.textContent) {
+      preview.innerHTML = `<pre>${escapeHtmlText(item.textContent)}</pre>`;
+    } else {
+      preview.innerHTML = `<p class="text-sm text-app-muted">No preview yet for this sheet.</p>`;
+    }
+  }
+
+  if (chips) {
+    chips.innerHTML = chords.length
+      ? chords
+          .map((symbol) => `<span class="sheets-chord-chip">${escapeHtmlText(symbol)}</span>`)
+          .join('')
+      : '<span class="text-sm text-app-muted">Extract chords, then accept them to practice.</span>';
+  }
+
+  renderLibraryReview();
+}
+
+function renderSheets() {
+  ensureProfileShape();
+  if (selectedSheetId && !getLibraryItem(currentUser?.library || [], selectedSheetId)) {
+    selectedSheetId = null;
+  }
+  renderSheetsStats();
+  renderSheetsList();
+  renderSheetsDetail();
+  lucide.createIcons();
+}
+
+function onSheetsQueryChange() {
+  sheetsQuery = document.getElementById('sheets-search')?.value || '';
+  sheetsFilter = document.getElementById('sheets-filter')?.value || 'all';
+  sheetsSort = document.getElementById('sheets-sort')?.value || 'updated';
+  renderSheetsList();
+}
+
+function selectSheet(itemId) {
+  selectedSheetId = itemId;
+  document.getElementById('sheets-chart-editor')?.classList.add('hidden');
+  renderSheetsList();
+  renderSheetsDetail();
+}
+
 function toggleLibraryPaste() {
   document.getElementById('library-paste-panel')?.classList.toggle('hidden');
+}
+
+function afterSheetSaved(item, statusMessage) {
+  selectedSheetId = item.id;
+  setLibraryStatus(statusMessage);
+  switchView('sheets');
+  renderSheets();
+  const dashStat = document.getElementById('stat-chords');
+  if (dashStat) dashStat.textContent = String((currentUser.chordBank || []).length);
 }
 
 async function importLibraryPaste() {
@@ -2509,12 +2913,13 @@ async function importLibraryPaste() {
     const result = extractChords({ text });
     beginLibraryReview(item.id, item.title, result);
     document.getElementById('library-paste-text').value = '';
-    setLibraryStatus(
+    document.getElementById('library-paste-panel')?.classList.add('hidden');
+    afterSheetSaved(
+      item,
       result.status === 'ok'
         ? `Saved “${item.title}” with ${result.candidates.length} chord candidates.`
         : `Saved “${item.title}”. ${result.warnings[0] || 'Edit chords manually.'}`
     );
-    renderLibrary();
   } catch (err) {
     setLibraryStatus(err?.message || 'Could not save chart.');
   }
@@ -2527,7 +2932,7 @@ async function importLibraryFile(event) {
   if (input) input.value = '';
   if (!file) return;
   if (!isAllowedLibraryFile(file)) {
-    setLibraryStatus('Use a .txt, .pdf, .png, .jpg, or .jpeg file.');
+    setLibraryStatus('Use a .txt, .pdf, .png, .jpg, .jpeg, or .webp file.');
     return;
   }
   ensureProfileShape();
@@ -2561,18 +2966,39 @@ async function importLibraryFile(event) {
       !mediaDataUrl && type !== 'text'
         ? ' File was too large to embed; extract was still run.'
         : '';
-    setLibraryStatus(
+    afterSheetSaved(
+      item,
       detection.result.status === 'ok'
         ? `Saved “${item.title}” with ${detection.result.candidates.length} chord candidates.${warn}`
         : `Saved “${item.title}”. ${detection.result.warnings[0] || 'Edit chords manually.'}${warn}`
     );
-    renderLibrary();
   } catch (err) {
     setLibraryStatus(err?.message || 'Could not import file.');
   }
 }
 
+function createLibraryNote() {
+  if (!currentUser) return;
+  ensureProfileShape();
+  const title = window.prompt('Note title', 'Practice notes');
+  if (title == null) return;
+  try {
+    const { library, item } = addLibraryItem(currentUser.library, {
+      title: title.trim() || 'Practice notes',
+      type: 'note',
+      textContent: '',
+      notes: ''
+    });
+    currentUser.library = library;
+    persistCurrentUser();
+    afterSheetSaved(item, `Created note “${item.title}”.`);
+  } catch (err) {
+    setLibraryStatus(err?.message || 'Could not create note.');
+  }
+}
+
 function beginLibraryReview(itemId, title, result) {
+  selectedSheetId = itemId;
   const symbols =
     result?.candidates?.map((c) => c.symbol || c.normalized).filter(Boolean) || [];
   libraryReview = {
@@ -2623,19 +3049,18 @@ function acceptLibraryReview() {
   currentUser.library = accepted.library;
   currentUser.chordBank = accepted.chordBank;
   persistCurrentUser();
+  selectedSheetId = libraryReview.itemId;
   libraryReview = null;
   setLibraryStatus(
     `Accepted ${symbols.length} chord${symbols.length === 1 ? '' : 's'} into your bank.`
   );
-  renderLibrary();
+  renderSheets();
   const stat = document.getElementById('stat-chords');
   if (stat) stat.textContent = String((currentUser.chordBank || []).length);
 }
 
-function reextractLibraryItem(itemId) {
-  if (!currentUser) return;
-  ensureProfileShape();
-  const item = (currentUser.library || []).find((entry) => entry.id === itemId);
+function reextractSelectedSheet() {
+  const item = selectedSheet();
   if (!item) return;
   const result = extractChords({ text: item.textContent || '' });
   if (result.status === 'empty' && Array.isArray(item.extractedChords) && item.extractedChords.length) {
@@ -2653,12 +3078,11 @@ function reextractLibraryItem(itemId) {
         : result.warnings[0] || 'Edit chords manually.'
     );
   }
-  renderLibrary();
+  renderSheetsDetail();
 }
 
-function practiceLibraryItem(itemId) {
-  if (!currentUser) return;
-  const item = (currentUser.library || []).find((entry) => entry.id === itemId);
+function practiceSelectedSheet() {
+  const item = selectedSheet();
   const chords = item?.extractedChords || [];
   if (!chords.length) {
     setLibraryStatus('Accept extracted chords before practicing.');
@@ -2673,14 +3097,110 @@ function practiceLibraryItem(itemId) {
   });
 }
 
-function removeLibrarySheet(itemId) {
-  if (!currentUser) return;
-  if (!window.confirm('Delete this sheet from your library?')) return;
-  currentUser.library = deleteLibraryItem(currentUser.library, itemId);
-  if (libraryReview?.itemId === itemId) libraryReview = null;
+function acceptSelectedSheetToBank() {
+  const item = selectedSheet();
+  if (!currentUser || !item?.extractedChords?.length) return;
+  ensureProfileShape();
+  const accepted = acceptChords(
+    currentUser.library,
+    currentUser.chordBank,
+    item.id,
+    item.extractedChords
+  );
+  currentUser.library = accepted.library;
+  currentUser.chordBank = accepted.chordBank;
+  persistCurrentUser();
+  setLibraryStatus(
+    accepted.created.length
+      ? `Added ${accepted.created.length} new chord${accepted.created.length === 1 ? '' : 's'} to your bank.`
+      : 'Those chords are already in your bank.'
+  );
+  renderSheets();
+  const stat = document.getElementById('stat-chords');
+  if (stat) stat.textContent = String((currentUser.chordBank || []).length);
+}
+
+function saveSelectedSheetMeta() {
+  const item = selectedSheet();
+  if (!currentUser || !item) return;
+  const title = document.getElementById('sheets-title-input')?.value?.trim() || item.title;
+  const notes = document.getElementById('sheets-notes-input')?.value || '';
+  const tagsRaw = document.getElementById('sheets-tags-input')?.value || '';
+  const tags = tagsRaw
+    .split(',')
+    .map((t) => t.trim())
+    .filter(Boolean);
+  const updated = updateLibraryItem(currentUser.library, item.id, { title, notes, tags });
+  currentUser.library = updated.library;
+  persistCurrentUser();
+  renderSheets();
+}
+
+function toggleSelectedSheetFavorite() {
+  const item = selectedSheet();
+  if (!currentUser || !item) return;
+  const updated = updateLibraryItem(currentUser.library, item.id, {
+    favorite: !item.favorite
+  });
+  currentUser.library = updated.library;
+  persistCurrentUser();
+  renderSheets();
+}
+
+function duplicateSelectedSheet() {
+  const item = selectedSheet();
+  if (!currentUser || !item) return;
+  const duplicated = duplicateLibraryItem(currentUser.library, item.id);
+  if (!duplicated.item) return;
+  currentUser.library = duplicated.library;
+  persistCurrentUser();
+  afterSheetSaved(duplicated.item, `Duplicated “${item.title}”.`);
+}
+
+function removeSelectedSheet() {
+  const item = selectedSheet();
+  if (!currentUser || !item) return;
+  if (!window.confirm(`Delete “${item.title}” from your library?`)) return;
+  currentUser.library = deleteLibraryItem(currentUser.library, item.id);
+  if (libraryReview?.itemId === item.id) libraryReview = null;
+  selectedSheetId = null;
   persistCurrentUser();
   setLibraryStatus('Sheet deleted.');
-  renderLibrary();
+  renderSheets();
+}
+
+function openSelectedSheetChart() {
+  const item = selectedSheet();
+  const editor = document.getElementById('sheets-chart-editor');
+  const text = document.getElementById('sheets-chart-text');
+  if (!item || !editor || !text) return;
+  text.value = item.textContent || '';
+  editor.classList.remove('hidden');
+}
+
+function closeSelectedSheetChart() {
+  document.getElementById('sheets-chart-editor')?.classList.add('hidden');
+}
+
+function saveSelectedSheetChart() {
+  const item = selectedSheet();
+  if (!currentUser || !item) return;
+  const text = document.getElementById('sheets-chart-text')?.value || '';
+  const updated = updateLibraryItem(currentUser.library, item.id, {
+    textContent: text,
+    type: item.type === 'note' ? 'note' : item.type === 'text' ? 'text' : item.type
+  });
+  currentUser.library = updated.library;
+  persistCurrentUser();
+  const result = extractChords({ text });
+  beginLibraryReview(item.id, item.title, result);
+  closeSelectedSheetChart();
+  setLibraryStatus(
+    result.status === 'ok'
+      ? `Chart saved — ${result.candidates.length} candidates ready to review.`
+      : result.warnings[0] || 'Chart saved. Edit chords manually.'
+  );
+  renderSheets();
 }
 
 function renderAll() {
@@ -2693,13 +3213,17 @@ function renderAll() {
   renderPreferences();
   renderRoadmap();
   renderLibrary();
+  renderSheets();
   syncAssistantVisibility();
   lucide.createIcons();
 }
 
 function switchView(viewId) {
   if (viewId !== 'lesson') stopLessonTimer();
-  if (viewId !== 'practice') stopPracticeRun();
+  if (viewId !== 'practice') {
+    stopPracticeRun();
+    exitPracticeFullscreenIfNeeded();
+  }
 
   document.querySelectorAll('.view-section').forEach((el) => el.classList.add('hidden'));
   const targetView = document.getElementById(viewId);
@@ -2709,11 +3233,13 @@ function switchView(viewId) {
   const shellRail = document.getElementById('shell-rail');
   const main = document.querySelector('#app-shell > main');
   const lessonFocus = viewId === 'lesson';
+  const practiceFocus = viewId === 'practice';
   shell?.classList.toggle('lesson-focus-mode', lessonFocus);
   if (shellRail) shellRail.classList.toggle('hidden', lessonFocus);
   if (main) {
-    main.classList.toggle('p-8', viewId !== 'dashboard' && !lessonFocus);
+    main.classList.toggle('p-8', viewId !== 'dashboard' && !lessonFocus && !practiceFocus);
     main.classList.toggle('lesson-focus-main', lessonFocus);
+    main.classList.toggle('practice-focus-main', practiceFocus);
   }
 
   document.querySelectorAll('#shell-rail .nav-link').forEach((el) => {
@@ -2730,6 +3256,7 @@ function switchView(viewId) {
 
   if (viewId === 'practice') refreshPracticeSession();
   if (viewId === 'library') renderLibrary();
+  if (viewId === 'sheets') renderSheets();
   if (viewId === 'dashboard') renderHubMap('overview');
   if (viewId === 'roadmap') renderRoadmap({ preserveSelection: selectedStationId });
   lucide.createIcons();
@@ -2757,6 +3284,11 @@ document.getElementById('practice-difficulty')?.addEventListener('change', () =>
 });
 
 document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && practiceFullscreen && !activeDialogId) {
+    event.preventDefault();
+    exitPracticeFullscreenIfNeeded();
+    return;
+  }
   if (!activeDialogId) return;
   const dialog = document.getElementById(activeDialogId);
   if (!dialog || dialog.classList.contains('hidden')) return;
@@ -2849,6 +3381,18 @@ Object.assign(window, {
   logCurrentPractice,
   togglePracticeRun,
   completePracticeSession,
+  toggleShellRail,
+  togglePracticeFullscreen,
+  appendPracticeChord,
+  removePracticeChordAt,
+  clearPracticeSequence,
+  onPracticePaletteDragStart,
+  onPracticeSeqDragStart,
+  onPracticeTrayDragEnd,
+  onPracticeSeqDragOver,
+  onPracticeSeqDrop,
+  onPracticeSeqItemDragOver,
+  onPracticeSeqItemDrop,
   setFinderRoot,
   setFinderQuality,
   setFinderVariation,
@@ -2866,14 +3410,24 @@ Object.assign(window, {
   toggleLibraryPaste,
   importLibraryPaste,
   importLibraryFile,
+  createLibraryNote,
+  onSheetsQueryChange,
+  selectSheet,
   updateLibraryReviewChord,
   removeLibraryReviewChord,
   addLibraryReviewChord,
   cancelLibraryReview,
   acceptLibraryReview,
-  reextractLibraryItem,
-  practiceLibraryItem,
-  removeLibrarySheet,
+  reextractSelectedSheet,
+  practiceSelectedSheet,
+  acceptSelectedSheetToBank,
+  saveSelectedSheetMeta,
+  toggleSelectedSheetFavorite,
+  duplicateSelectedSheet,
+  removeSelectedSheet,
+  openSelectedSheetChart,
+  closeSelectedSheetChart,
+  saveSelectedSheetChart,
   exportProfile,
   importProfile,
   switchView,

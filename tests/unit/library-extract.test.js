@@ -5,7 +5,11 @@ import {
   addLibraryItem,
   acceptChords,
   sanitizeReviewSymbols,
-  listLibraryItems
+  listLibraryItems,
+  duplicateLibraryItem,
+  queryLibraryItems,
+  libraryStats,
+  updateLibraryItem
 } from '../../src/domain/library.js';
 import { shuffleProgression, buildExerciseSession } from '../../src/domain/exercises.js';
 
@@ -41,6 +45,37 @@ describe('library', () => {
 
   it('sanitizes review symbols', () => {
     assert.deepEqual(sanitizeReviewSymbols([' Em ', 'notachord', 'G', '']), ['Em', 'G']);
+  });
+
+  it('duplicates, filters, and reports stats', () => {
+    let library = addLibraryItem([], {
+      title: 'Blackbird',
+      type: 'text',
+      textContent: 'G Am',
+      tags: ['beatles']
+    }).library;
+    library = acceptChords(library, [], library[0].id, ['G', 'Am']).library;
+    library = updateLibraryItem(library, library[0].id, { favorite: true }).library;
+    library = addLibraryItem(library, {
+      title: 'Scratch note',
+      type: 'note',
+      textContent: 'warmup'
+    }).library;
+    const dup = duplicateLibraryItem(library, library.find((i) => i.title === 'Blackbird').id);
+    assert.equal(dup.item.title, 'Blackbird (copy)');
+    library = dup.library;
+
+    const favorites = queryLibraryItems(library, { filter: 'favorites' });
+    assert.equal(favorites.length, 1);
+    assert.equal(favorites[0].title, 'Blackbird');
+
+    const searched = queryLibraryItems(library, { query: 'beatles' });
+    assert.ok(searched.some((item) => item.title === 'Blackbird'));
+
+    const stats = libraryStats(library);
+    assert.equal(stats.total, 3);
+    assert.equal(stats.favorites, 1);
+    assert.ok(stats.withChords >= 1);
   });
 });
 

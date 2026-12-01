@@ -28,6 +28,9 @@ export function addLibraryItem(library, input = {}) {
     throw new Error('File is too large to store on this device (max ~1.5 MB).');
   }
   const stamp = nowIso();
+  const tags = Array.isArray(input.tags)
+    ? input.tags.map((t) => String(t).trim()).filter(Boolean)
+    : [];
   const item = {
     id: newId('lib'),
     title,
@@ -35,8 +38,11 @@ export function addLibraryItem(library, input = {}) {
     textContent: input.textContent ?? null,
     mediaDataUrl: input.mediaDataUrl ?? null,
     byteSize,
-    extractedChords: [],
-    lastExtractAt: null,
+    notes: String(input.notes || '').trim(),
+    tags,
+    favorite: Boolean(input.favorite),
+    extractedChords: Array.isArray(input.extractedChords) ? input.extractedChords.slice() : [],
+    lastExtractAt: input.lastExtractAt ?? null,
     createdAt: stamp,
     updatedAt: stamp
   };
@@ -147,4 +153,86 @@ export function sanitizeReviewSymbols(symbols) {
     out.push(normalized);
   }
   return out;
+}
+
+/**
+ * @param {object[]} library
+ * @param {string} id
+ */
+export function duplicateLibraryItem(library, id) {
+  const source = getLibraryItem(library, id);
+  if (!source) return { library: Array.isArray(library) ? library.slice() : [], item: null };
+  return addLibraryItem(library, {
+    title: `${source.title} (copy)`,
+    type: source.type,
+    textContent: source.textContent,
+    mediaDataUrl: source.mediaDataUrl,
+    byteSize: source.byteSize,
+    notes: source.notes,
+    tags: source.tags,
+    favorite: false,
+    extractedChords: source.extractedChords,
+    lastExtractAt: source.lastExtractAt
+  });
+}
+
+/**
+ * @param {object[]} library
+ * @param {{
+ *   query?: string,
+ *   filter?: 'all'|'chords'|'favorites'|'text'|'image'|'pdf'|'note',
+ *   sort?: 'updated'|'title'|'created'
+ * }} [opts]
+ */
+export function queryLibraryItems(library, opts = {}) {
+  const query = String(opts.query || '')
+    .trim()
+    .toLowerCase();
+  const filter = opts.filter || 'all';
+  const sort = opts.sort || 'updated';
+  let items = listLibraryItems(library);
+
+  if (filter === 'chords') {
+    items = items.filter((item) => (item.extractedChords || []).length > 0);
+  } else if (filter === 'favorites') {
+    items = items.filter((item) => item.favorite);
+  } else if (filter === 'text' || filter === 'image' || filter === 'pdf' || filter === 'note') {
+    items = items.filter((item) => item.type === filter);
+  }
+
+  if (query) {
+    items = items.filter((item) => {
+      const hay = [
+        item.title,
+        item.notes,
+        item.type,
+        ...(item.tags || []),
+        ...(item.extractedChords || []),
+        item.textContent || ''
+      ]
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(query);
+    });
+  }
+
+  if (sort === 'title') {
+    items = items.slice().sort((a, b) => String(a.title || '').localeCompare(String(b.title || '')));
+  } else if (sort === 'created') {
+    items = items.slice().sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  }
+  return items;
+}
+
+/**
+ * @param {object[]} library
+ */
+export function libraryStats(library) {
+  const items = Array.isArray(library) ? library : [];
+  return {
+    total: items.length,
+    withChords: items.filter((item) => (item.extractedChords || []).length > 0).length,
+    favorites: items.filter((item) => item.favorite).length,
+    chordCount: items.reduce((sum, item) => sum + (item.extractedChords || []).length, 0)
+  };
 }

@@ -31,10 +31,12 @@ export function isAllowedLibraryFile(file) {
     name.endsWith('.png') ||
     name.endsWith('.jpg') ||
     name.endsWith('.jpeg') ||
+    name.endsWith('.webp') ||
     name.endsWith('.txt') ||
     (file.type || '').startsWith('image/') ||
     file.type === 'application/pdf' ||
-    file.type === 'text/plain'
+    file.type === 'text/plain' ||
+    file.type === 'image/webp'
   );
 }
 
