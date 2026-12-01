@@ -37,7 +37,7 @@
         }
     </script>
     <script src="vendor/lucide.min.js"></script>
-    <link rel="stylesheet" href="css/corridor.css?v=camera-scan1">
+    <link rel="stylesheet" href="css/corridor.css?v=practice-chord-wide1">
     <style>
         input[type=number]::-webkit-inner-spin-button,
         input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
@@ -916,11 +916,9 @@
 
     <div id="assistant-root" class="assistant-root" hidden>
         <div id="assistant-panel" class="assistant-panel" hidden>
+            <div id="assistant-resize" class="assistant-resize-handle" role="separator" aria-label="Resize assistant" tabindex="0"></div>
             <header class="assistant-panel-header">
-                <div>
-                    <h2 class="assistant-panel-title">Ask Riffle</h2>
-                    <p class="assistant-panel-guidance">Guitar coaching answers — not a substitute for a teacher.</p>
-                </div>
+                <h2 class="assistant-panel-title">Ask Riffle</h2>
                 <div class="assistant-panel-actions">
                     <button type="button" id="assistant-clear" class="assistant-text-btn" onclick="clearAssistantChat()">Clear</button>
                     <button type="button" class="assistant-icon-btn" onclick="toggleAssistantPanel(false)" aria-label="Close assistant">

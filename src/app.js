@@ -1168,6 +1168,119 @@ function clearAssistantChat() {
   renderAssistantMessages();
 }
 
+const ASSISTANT_SIZE_KEY = 'riffle.assistantPanelSize';
+const ASSISTANT_MIN_WIDTH = 288;
+const ASSISTANT_MIN_HEIGHT = 256;
+
+function clampAssistantSize(width, height) {
+  const maxW = Math.max(ASSISTANT_MIN_WIDTH, window.innerWidth - 32);
+  const maxH = Math.max(ASSISTANT_MIN_HEIGHT, window.innerHeight - 104);
+  return {
+    width: Math.min(Math.max(width, ASSISTANT_MIN_WIDTH), maxW),
+    height: Math.min(Math.max(height, ASSISTANT_MIN_HEIGHT), maxH)
+  };
+}
+
+function applyAssistantPanelSize(width, height) {
+  const panel = document.getElementById('assistant-panel');
+  if (!panel) return;
+  const size = clampAssistantSize(width, height);
+  panel.style.width = `${size.width}px`;
+  panel.style.height = `${size.height}px`;
+  return size;
+}
+
+function persistAssistantPanelSize(width, height) {
+  try {
+    localStorage.setItem(ASSISTANT_SIZE_KEY, JSON.stringify({ width, height }));
+  } catch {
+    /* ignore quota / private mode */
+  }
+}
+
+function restoreAssistantPanelSize() {
+  try {
+    const raw = localStorage.getItem(ASSISTANT_SIZE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (typeof parsed?.width === 'number' && typeof parsed?.height === 'number') {
+      applyAssistantPanelSize(parsed.width, parsed.height);
+    }
+  } catch {
+    /* ignore bad JSON */
+  }
+}
+
+function initAssistantResize() {
+  const handle = document.getElementById('assistant-resize');
+  const panel = document.getElementById('assistant-panel');
+  if (!handle || !panel || handle.dataset.bound === '1') return;
+  handle.dataset.bound = '1';
+  restoreAssistantPanelSize();
+
+  let drag = null;
+
+  const onPointerMove = (event) => {
+    if (!drag) return;
+    const nextW = drag.startWidth + (drag.startX - event.clientX);
+    const nextH = drag.startHeight + (drag.startY - event.clientY);
+    applyAssistantPanelSize(nextW, nextH);
+  };
+
+  const endDrag = (event) => {
+    if (!drag) return;
+    if (event?.pointerId != null) {
+      try {
+        handle.releasePointerCapture(event.pointerId);
+      } catch {
+        /* already released */
+      }
+    }
+    const size = applyAssistantPanelSize(panel.offsetWidth, panel.offsetHeight);
+    persistAssistantPanelSize(size.width, size.height);
+    drag = null;
+    document.body.style.userSelect = '';
+    document.body.style.cursor = '';
+  };
+
+  handle.addEventListener('pointerdown', (event) => {
+    if (event.button != null && event.button !== 0) return;
+    event.preventDefault();
+    drag = {
+      startX: event.clientX,
+      startY: event.clientY,
+      startWidth: panel.offsetWidth,
+      startHeight: panel.offsetHeight
+    };
+    handle.setPointerCapture(event.pointerId);
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'nwse-resize';
+  });
+
+  handle.addEventListener('pointermove', onPointerMove);
+  handle.addEventListener('pointerup', endDrag);
+  handle.addEventListener('pointercancel', endDrag);
+
+  handle.addEventListener('keydown', (event) => {
+    const step = event.shiftKey ? 24 : 12;
+    let width = panel.offsetWidth;
+    let height = panel.offsetHeight;
+    if (event.key === 'ArrowLeft') width += step;
+    else if (event.key === 'ArrowRight') width -= step;
+    else if (event.key === 'ArrowUp') height += step;
+    else if (event.key === 'ArrowDown') height -= step;
+    else return;
+    event.preventDefault();
+    const size = applyAssistantPanelSize(width, height);
+    persistAssistantPanelSize(size.width, size.height);
+  });
+
+  window.addEventListener('resize', () => {
+    if (panel.hidden) return;
+    applyAssistantPanelSize(panel.offsetWidth, panel.offsetHeight);
+  });
+}
+
 async function sendAssistantMessage(event) {
   event?.preventDefault?.();
   if (!isAssistantEnabled() || assistantBusy) return;
@@ -4511,6 +4624,7 @@ function boot() {
   updateLocalClock();
   if (clockTimerId) clearInterval(clockTimerId);
   clockTimerId = setInterval(updateLocalClock, 30000);
+  initAssistantResize();
   try {
     const sessionId = store.getSession();
     const profile = sessionId ? store.getProfile(sessionId) : null;

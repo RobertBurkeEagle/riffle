@@ -886,6 +886,54 @@ body.corridor-shell {
   justify-content: center;
   gap: 0.75rem 1rem;
 }
+.practice-chord-stage {
+  width: 100%;
+  display: flex;
+  justify-content: stretch;
+}
+.chord-diagram-row--practice {
+  width: 100%;
+  flex-wrap: nowrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: clamp(0.35rem, 1.2vw, 1rem);
+  overflow: visible;
+  padding: 0.15rem 0 0.35rem;
+}
+.chord-diagram-row--practice > .chord-diagram:not(.chord-diagram--preview) {
+  flex: 1 1 0;
+  min-width: 0;
+  gap: 0.45rem;
+}
+.chord-diagram-row--practice > .chord-diagram:not(.chord-diagram--preview) .chord-diagram__svg {
+  width: 100%;
+  height: auto;
+  max-width: none;
+}
+.chord-diagram-row--practice > .chord-diagram:not(.chord-diagram--preview) .chord-diagram__label {
+  font-size: clamp(1.05rem, 2.4vw, 1.65rem);
+}
+.chord-diagram-row--practice > .chord-diagram:not(.chord-diagram--preview) .chord-diagram__notes {
+  font-size: clamp(0.72rem, 1.5vw, 0.95rem);
+}
+.chord-diagram--preview {
+  flex: 0 0 clamp(3.25rem, 11vw, 5.75rem);
+  opacity: 0.34;
+  pointer-events: none;
+  align-self: flex-end;
+  margin-left: clamp(0.1rem, 0.6vw, 0.45rem);
+}
+.chord-diagram--preview .chord-diagram__svg {
+  width: 100%;
+  height: auto;
+}
+.chord-diagram--preview .chord-diagram__label {
+  font-size: clamp(0.75rem, 1.5vw, 0.95rem);
+  color: var(--muted);
+}
+.chord-diagram--compact .chord-diagram__notes {
+  display: none;
+}
 .chord-finder-roots,
 .chord-finder-qualities {
   display: flex;
@@ -1948,8 +1996,13 @@ body.corridor-shell {
   color: var(--route);
 }
 .assistant-panel {
+  position: relative;
   width: min(22rem, calc(100vw - 2rem));
-  max-height: min(28rem, calc(100vh - 6.5rem));
+  height: min(28rem, calc(100vh - 6.5rem));
+  min-width: 18rem;
+  min-height: 16rem;
+  max-width: calc(100vw - 2rem);
+  max-height: calc(100vh - 6.5rem);
   display: flex;
   flex-direction: column;
   background: var(--porcelain);
@@ -1958,9 +2011,40 @@ body.corridor-shell {
   box-shadow: var(--shadow);
   overflow: hidden;
 }
+.assistant-resize-handle {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1.1rem;
+  height: 1.1rem;
+  z-index: 2;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+.assistant-resize-handle::before {
+  content: "";
+  position: absolute;
+  top: 0.35rem;
+  left: 0.35rem;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-top: 2px solid var(--muted);
+  border-left: 2px solid var(--muted);
+  border-radius: 2px 0 0 0;
+  opacity: 0.7;
+}
+.assistant-resize-handle:hover::before,
+.assistant-resize-handle:focus-visible::before {
+  border-color: var(--route);
+  opacity: 1;
+}
+.assistant-resize-handle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
 .assistant-panel-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
   padding: 0.85rem 1rem 0.7rem;
@@ -1974,13 +2058,6 @@ body.corridor-shell {
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--ink);
-}
-.assistant-panel-guidance {
-  margin: 0.2rem 0 0;
-  font-size: 0.75rem;
-  line-height: 1.35;
-  color: var(--muted);
-  max-width: 14rem;
 }
 .assistant-panel-actions {
   display: flex;

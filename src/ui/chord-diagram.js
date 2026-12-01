@@ -9,9 +9,37 @@ const FRET_WINDOW = 4;
 const ROOT_PC = Object.fromEntries(CHORD_ROOTS.map((r, i) => [r, i]));
 const FLAT_TO_SHARP = { Db: 'C#', Eb: 'D#', Gb: 'F#', Ab: 'G#', Bb: 'A#' };
 
+/** Visible full diagrams per practice-room page (5th slot is a faded preview). */
+export const PRACTICE_CHORD_PAGE_SIZE = 4;
+
+/**
+ * Slice a progression into a page of up to 4 chords plus an optional next-chord preview.
+ * @param {string[]} chords
+ * @param {number} activeIndex
+ * @param {number} [pageSize]
+ * @returns {{ pageStart: number, page: string[], activeInPage: number, preview: string|null }}
+ */
+export function practiceChordPage(chords, activeIndex, pageSize = PRACTICE_CHORD_PAGE_SIZE) {
+  const list = Array.isArray(chords) ? chords : [];
+  const n = list.length;
+  if (!n) return { pageStart: 0, page: [], activeInPage: 0, preview: null };
+
+  const size = Math.max(1, pageSize | 0);
+  const idx = ((Number(activeIndex) || 0) % n + n) % n;
+  const pageStart = Math.floor(idx / size) * size;
+  const page = list.slice(pageStart, pageStart + size);
+  const previewIndex = pageStart + size;
+  return {
+    pageStart,
+    page,
+    activeInPage: idx - pageStart,
+    preview: previewIndex < n ? list[previewIndex] : null
+  };
+}
+
 /**
  * @param {object|null|undefined} voicing
- * @param {{ size?: 'sm'|'md'|'lg', active?: boolean, className?: string, showNotes?: boolean, label?: string|false }} [opts]
+ * @param {{ size?: 'sm'|'md'|'lg', active?: boolean, className?: string, showNotes?: boolean, compact?: boolean, label?: string|false }} [opts]
  * @returns {string} HTML
  */
 export function renderChordDiagramHtml(voicing, opts = {}) {
@@ -19,11 +47,12 @@ export function renderChordDiagramHtml(voicing, opts = {}) {
   const active = Boolean(opts.active);
   const className = opts.className || '';
   const showNotes = Boolean(opts.showNotes);
+  const compact = Boolean(opts.compact);
   if (!voicing || !Array.isArray(voicing.frets)) {
     return `<div class="chord-diagram chord-diagram--empty ${className}" aria-hidden="true"></div>`;
   }
 
-  const dims = sizeDims(size);
+  const dims = sizeDims(size, compact);
   const { frets, fingers, baseFret = 1, barre = null, symbol = '', notes = [], root } = voicing;
   const startFret = diagramStartFret(frets, baseFret);
   const showNut = startFret <= 1;
@@ -36,16 +65,18 @@ export function renderChordDiagramHtml(voicing, opts = {}) {
     showNut,
     barre,
     dims,
-    symbol
+    symbol,
+    showStringLabels: !compact
   });
   const caption =
     opts.label === false ? '' : `<figcaption class="chord-diagram__label">${escapeHtml(opts.label || symbol)}</figcaption>`;
-  const noteLine = voicing.notesText
-    ? `<p class="chord-diagram__notes">${escapeHtml(voicing.notesText)}</p>`
-    : '';
+  const noteLine =
+    !compact && voicing.notesText
+      ? `<p class="chord-diagram__notes">${escapeHtml(voicing.notesText)}</p>`
+      : '';
 
   return `
-    <figure class="chord-diagram chord-diagram--${size}${active ? ' is-active' : ''} ${className}" data-chord="${escapeAttr(symbol)}">
+    <figure class="chord-diagram chord-diagram--${size}${active ? ' is-active' : ''}${compact ? ' chord-diagram--compact' : ''} ${className}" data-chord="${escapeAttr(symbol)}">
       ${caption}
       ${svg}
       ${noteLine}
@@ -65,14 +96,27 @@ function diagramStartFret(frets, baseFret) {
   return Math.max(1, baseFret || min);
 }
 
-function sizeDims(size) {
+function sizeDims(size, compact = false) {
+  let dims;
   if (size === 'sm') {
-    return { w: 72, h: 96, padX: 14, padTop: 16, padBottom: 16, fret: 5 };
+    dims = { w: 72, h: 96, padX: 14, padTop: 16, padBottom: 16, fontsize: 5 };
+  } else if (size === 'lg') {
+    dims = { w: 160, h: 210, padX: 28, padTop: 28, padBottom: 28, fontsize: 13 };
+  } else {
+    dims = { w: 110, h: 148, padX: 20, padTop: 22, padBottom: 22, fontsize: 11 };
   }
-  if (size === 'lg') {
-    return { w: 160, h: 210, padX: 28, padTop: 28, padBottom: 28, fontsize: 13 };
+  if (compact) {
+    return {
+      ...dims,
+      w: Math.round(dims.w * 0.78),
+      h: Math.round(dims.h * 0.72),
+      padX: Math.max(8, Math.round(dims.padX * 0.75)),
+      padTop: Math.max(10, Math.round(dims.padTop * 0.75)),
+      padBottom: Math.max(8, Math.round(dims.padBottom * 0.45)),
+      fontsize: Math.max(4, dims.fontsize - 1)
+    };
   }
-  return { w: 110, h: 148, padX: 20, padTop: 22, padBottom: 22, fontsize: 11 };
+  return dims;
 }
 
 function rootPitchClass(root) {
@@ -88,7 +132,7 @@ function isRootNote(root, stringIndex, fret) {
   return pc != null && pc === rootPc;
 }
 
-function buildSvg({ frets, fingers, notes, root, startFret, showNut, barre, dims, symbol }) {
+function buildSvg({ frets, fingers, notes, root, startFret, showNut, barre, dims, symbol, showStringLabels = true }) {
   const { w, h, padX, padTop, padBottom, fontsize } = dims;
   const gridTop = padTop;
   const gridBottom = h - padBottom;
@@ -220,10 +264,12 @@ function buildSvg({ frets, fingers, notes, root, startFret, showNut, barre, dims
   }
 
   // String labels
-  for (let i = 0; i < stringCount; i++) {
-    parts.push(
-      `<text x="${stringX(i)}" y="${h - 4}" text-anchor="middle" class="chord-diagram__string-label" font-size="${fontsize - 1}">${STRING_LABELS[i]}</text>`
-    );
+  if (showStringLabels) {
+    for (let i = 0; i < stringCount; i++) {
+      parts.push(
+        `<text x="${stringX(i)}" y="${h - 4}" text-anchor="middle" class="chord-diagram__string-label" font-size="${fontsize - 1}">${STRING_LABELS[i]}</text>`
+      );
+    }
   }
 
   parts.push('</svg>');
@@ -247,10 +293,13 @@ function escapeAttr(s) {
  * @param {string[]} symbols
  * @param {number} activeIndex
  * @param {(symbol: string) => object|null} lookup
- * @param {{ size?: 'sm'|'md' }} [opts]
+ * @param {{ size?: 'sm'|'md', paged?: boolean }} [opts]
  */
 export function renderChordDiagramRow(symbols, activeIndex, lookup, opts = {}) {
   const size = opts.size || 'sm';
+  if (opts.paged) {
+    return renderPracticeChordWindow(symbols, activeIndex, lookup, { size });
+  }
   const items = (symbols || [])
     .map((symbol, i) => {
       const voicing = lookup(symbol);
@@ -262,4 +311,34 @@ export function renderChordDiagramRow(symbols, activeIndex, lookup, opts = {}) {
     })
     .join('');
   return `<div class="chord-diagram-row" role="list">${items}</div>`;
+}
+
+/**
+ * Practice-room window: up to 4 full diagrams + optional small faded next-chord preview.
+ * @param {string[]} symbols
+ * @param {number} activeIndex
+ * @param {(symbol: string) => object|null} lookup
+ * @param {{ size?: 'sm'|'md' }} [opts]
+ */
+export function renderPracticeChordWindow(symbols, activeIndex, lookup, opts = {}) {
+  const size = opts.size || 'sm';
+  const { page, activeInPage, preview } = practiceChordPage(symbols, activeIndex);
+  const items = page
+    .map((symbol, i) =>
+      renderChordDiagramHtml(lookup(symbol), {
+        size,
+        active: i === activeInPage,
+        className: 'chord-diagram--inline'
+      })
+    )
+    .join('');
+  const previewHtml = preview
+    ? renderChordDiagramHtml(lookup(preview), {
+        size: 'sm',
+        active: false,
+        compact: true,
+        className: 'chord-diagram--inline chord-diagram--preview'
+      })
+    : '';
+  return `<div class="chord-diagram-row chord-diagram-row--practice" role="list">${items}${previewHtml}</div>`;
 }

@@ -1,6 +1,6 @@
 import { parseStrumTokens, currentChordIndex } from '../domain/practice-runner.js';
 import { lookupChord } from '../domain/chord-catalog.js';
-import { renderChordDiagramHtml, renderChordDiagramRow } from './chord-diagram.js';
+import { renderChordDiagramHtml, renderChordDiagramRow, renderPracticeChordWindow } from './chord-diagram.js';
 
 /**
  * Shared stage HTML for Practice Room and lesson drills.
@@ -35,7 +35,7 @@ export function renderSharedPracticeStageHtml({
         : 0;
     const chordRow =
       chords.length > 0
-        ? `<div class="pt-2">${renderChordDiagramRow(chords, chordIdx, lookupChord, { size: 'sm' })}
+        ? `<div class="pt-2">${renderPracticeChordWindow(chords, chordIdx, lookupChord, { size: 'sm' })}
            <p class="text-center text-xs text-app-muted mt-2">${chords.map(escapeHtml).join(' → ')}</p></div>`
         : '';
     return `
@@ -66,25 +66,20 @@ export function renderSharedPracticeStageHtml({
 
   const diagrams =
     chords.length > 1
-      ? renderChordDiagramRow(chords, activeIdx, lookupChord, { size: 'sm' })
+      ? renderPracticeChordWindow(chords, activeIdx, lookupChord, { size: 'lg' })
       : renderChordDiagramHtml(activeVoicing, {
           size: diagramSize === 'sm' ? 'md' : diagramSize,
           active: true
         });
 
   return `
-    <div class="w-full px-2 space-y-4">
+    <div class="w-full px-1 sm:px-2 space-y-4">
       <div class="text-center space-y-1">
         <p class="text-xs text-app-muted uppercase tracking-wider">${escapeHtml(session.label || 'Chords')}</p>
         <p class="font-serif text-3xl sm:text-4xl font-semibold tracking-tightest ${running ? 'practice-active-chord' : ''}">${escapeHtml(activeChord)}</p>
         ${capoBlock}
       </div>
-      <div class="flex items-center justify-center">${diagrams}</div>
-      ${
-        chords.length > 1
-          ? `<p class="text-center text-xs text-app-muted">${chords.map(escapeHtml).join(' → ')} · 4 beats each</p>`
-          : ''
-      }
+      <div class="practice-chord-stage">${diagrams}</div>
     </div>
   `;
 }
