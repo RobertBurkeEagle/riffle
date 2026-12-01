@@ -26,3 +26,12 @@ Microphone integration                      → specs/004-mic-interactive-practi
 
 Later:
 Fretboard diagrams for each saved chord     → after specs/002-library-chord-bank (Partner B #14)
+
+# Cycle 2026-12-01 — smoke notes (do not build from this list; promote into a spec first)
+# Shipped this cycle: hearth contrast fix (practice chord, active phase title, lesson beats/current step, library hover).
+# Ranked backlog:
+# 1. Feature 002 — text chart library, chord extract, chord bank, song/bank exercises. Spec+plan+tasks exist; UI is still a placeholder ("Uploads arrive next" / "spec 002"). MVP path is blocked here.
+# 2. Fix — Reset learning prompt is a no-op while Continuous AI Adaptation is on. resetLearningPrompt writes a skill/genre-only snapshot, then rebuildLearningPrompt({ force: true }) overwrites it with live practice history.
+# 3. Refine — Guest exploration is blocked by the skill-check modal (no skip, Escape swallowed, Next is silent if nothing is selected). Finishing the check also writes Acoustic/Folk + Rock without asking. Spec US1 says guest explore should not be blocked; creating an account from a guest still does not offer to keep progress, and sign-out orphans the guest profile.
+# 4. Polish — Library empty state talks about "Partner A" and "spec 002". dayCount stays at 1. No floating assistant in the shell (XAI key not required for the core loop).
+# 5. Defer — 003 LLM plans, 004 mic play-along, cloud sync, fretboard diagrams.
