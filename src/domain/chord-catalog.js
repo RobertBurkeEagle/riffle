@@ -497,9 +497,20 @@ export function parseChordSymbol(symbol) {
   if (!match) return null;
   let root = match[1].toUpperCase() + (match[2] || '');
   if (FLAT_TO_SHARP[root]) root = FLAT_TO_SHARP[root];
-  const suffix = match[3] || '';
-  const quality = qualityFromSuffix(suffix);
-  return { root, quality, suffix };
+  let rest = match[3] || '';
+  let bass = null;
+  const slash = rest.indexOf('/');
+  if (slash !== -1) {
+    const bassRaw = rest.slice(slash + 1).trim();
+    rest = rest.slice(0, slash);
+    const bassMatch = bassRaw.match(/^([A-G])([#b]?)$/i);
+    if (bassMatch) {
+      bass = bassMatch[1].toUpperCase() + (bassMatch[2] || '');
+      if (FLAT_TO_SHARP[bass]) bass = FLAT_TO_SHARP[bass];
+    }
+  }
+  const quality = qualityFromSuffix(rest);
+  return { root, quality, suffix: rest, bass };
 }
 
 function qualityFromSuffix(suffix) {
@@ -541,7 +552,8 @@ export function chordSymbolFor(root, qualityId) {
 export function normalizeSymbol(symbol) {
   const parsed = parseChordSymbol(symbol);
   if (!parsed) return String(symbol || '').trim();
-  return chordSymbolFor(parsed.root, parsed.quality);
+  const base = chordSymbolFor(parsed.root, parsed.quality);
+  return parsed.bass ? `${base}/${parsed.bass}` : base;
 }
 
 /**

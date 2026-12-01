@@ -37,7 +37,7 @@
         }
     </script>
     <script src="vendor/lucide.min.js"></script>
-    <link rel="stylesheet" href="css/corridor.css?v=rail-overlay1">
+    <link rel="stylesheet" href="css/corridor.css?v=rail-icons1">
     <style>
         input[type=number]::-webkit-inner-spin-button,
         input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
@@ -594,7 +594,7 @@
                 <div class="flex flex-wrap gap-2 items-center">
                     <label class="btn-primary text-sm cursor-pointer">
                         Import file
-                        <input id="library-file-input" type="file" accept=".txt,.pdf,.png,.jpg,.jpeg,.webp,image/*,application/pdf,text/plain" class="hidden" onchange="importLibraryFile(event)">
+                        <input id="library-file-input" type="file" accept=".txt,.pdf,.png,.jpg,.jpeg,.webp,image/*,application/pdf,text/plain" class="hidden" onchange="importLibraryFile(event)" multiple>
                     </label>
                     <button type="button" onclick="toggleLibraryPaste()" class="btn-secondary text-sm">Paste chart</button>
                     <button type="button" onclick="createLibraryNote()" class="btn-secondary text-sm">New note</button>
@@ -634,10 +634,13 @@
             <div class="sheets-layout">
                 <aside class="sheets-list-panel bg-app-card border border-app-border rounded-lg">
                     <div class="sheets-list-head">
-                        <h3 class="font-medium text-sm text-app-muted uppercase tracking-wider">Library</h3>
+                        <div class="sheets-list-head__title">
+                            <h3 class="font-medium text-sm text-app-muted uppercase tracking-wider">Library</h3>
+                            <button type="button" onclick="createLibraryFolder()" class="btn-secondary text-sm">New folder</button>
+                        </div>
                         <span id="library-count" class="text-sm text-app-muted">0</span>
                     </div>
-                    <ul id="library-list" class="sheets-list"></ul>
+                    <div id="library-list" class="sheets-list" role="list"></div>
                 </aside>
 
                 <div class="sheets-detail-panel bg-app-card border border-app-border rounded-lg">
@@ -647,7 +650,7 @@
                         <div class="flex flex-wrap gap-2 mt-4 justify-center">
                             <label class="btn-primary text-sm cursor-pointer">
                                 Import your first sheet
-                                <input type="file" accept=".txt,.pdf,.png,.jpg,.jpeg,.webp,image/*,application/pdf,text/plain" class="hidden" onchange="importLibraryFile(event)">
+                                <input type="file" accept=".txt,.pdf,.png,.jpg,.jpeg,.webp,image/*,application/pdf,text/plain" class="hidden" onchange="importLibraryFile(event)" multiple>
                             </label>
                             <button type="button" onclick="toggleLibraryPaste()" class="btn-secondary text-sm">Paste a chart</button>
                         </div>
@@ -667,10 +670,27 @@
                             </div>
                         </div>
 
+                        <div class="sheets-folder-row">
+                            <label class="text-xs text-app-muted uppercase tracking-wider" for="sheets-folder-select">Folder</label>
+                            <select id="sheets-folder-select" onchange="saveSelectedSheetFolder()" class="field-input border border-app-border rounded-md px-3 py-2 text-sm"></select>
+                        </div>
+
                         <div class="sheets-detail-grid">
                             <div class="sheets-preview-block">
-                                <p class="text-xs text-app-muted uppercase tracking-wider mb-2">Preview</p>
+                                <div class="sheets-preview-label-row">
+                                    <p class="text-xs text-app-muted uppercase tracking-wider">Preview</p>
+                                    <p class="text-xs text-app-muted">Click to full screen</p>
+                                </div>
                                 <div id="sheets-preview" class="sheets-preview"></div>
+                                <div id="sheets-page-controls" class="sheets-page-controls hidden" aria-live="polite">
+                                    <button type="button" id="sheets-page-prev" class="btn-secondary text-sm" onclick="shiftSheetPreviewPage(-1)" aria-label="Previous page">Prev</button>
+                                    <span id="sheets-page-label" class="text-sm text-app-muted">Page 1 of 1</span>
+                                    <button type="button" id="sheets-page-next" class="btn-secondary text-sm" onclick="shiftSheetPreviewPage(1)" aria-label="Next page">Next</button>
+                                    <label class="btn-secondary text-sm cursor-pointer">
+                                        Add page
+                                        <input id="sheets-add-page-input" type="file" accept=".png,.jpg,.jpeg,.webp,.pdf,image/*,application/pdf" class="hidden" onchange="addPagesToSelectedSheet(event)" multiple>
+                                    </label>
+                                </div>
                                 <label class="block text-xs text-app-muted uppercase tracking-wider mt-3 mb-2" for="sheets-notes-input">Notes</label>
                                 <textarea id="sheets-notes-input" rows="3" class="field-input w-full border border-app-border rounded-md px-3 py-2 text-sm"
                                           placeholder="Capo, feel, arrangement notes…"
@@ -715,6 +735,21 @@
                         </div>
                     </div>
                 </div>
+            </div>
+
+            <div id="sheets-fullscreen" class="sheets-fullscreen hidden" role="dialog" aria-modal="true" aria-label="Sheet music full screen" hidden>
+                <div class="sheets-fullscreen__toolbar">
+                    <p id="sheets-fullscreen-title" class="sheets-fullscreen__title"></p>
+                    <div class="sheets-fullscreen__actions">
+                        <div id="sheets-fullscreen-pages" class="sheets-page-controls sheets-page-controls--fullscreen hidden">
+                            <button type="button" class="btn-secondary text-sm" onclick="shiftSheetPreviewPage(-1)" aria-label="Previous page">Prev</button>
+                            <span id="sheets-fullscreen-page-label" class="text-sm text-app-muted">Page 1 of 1</span>
+                            <button type="button" class="btn-secondary text-sm" onclick="shiftSheetPreviewPage(1)" aria-label="Next page">Next</button>
+                        </div>
+                        <button type="button" class="btn-secondary text-sm" onclick="closeSheetFullscreen()">Exit full screen</button>
+                    </div>
+                </div>
+                <div id="sheets-fullscreen-stage" class="sheets-fullscreen__stage"></div>
             </div>
         </section>
 

@@ -2,7 +2,7 @@ var pdfjsLib = window.pdfjsLib;
 var Tesseract = window.Tesseract;
 
 export var CHORD_TOKEN = /^([A-G])(#|b)?(?:maj|min|dim|aug|sus|add|m)?(?:\d{1,2})?(?:(?:#|b)\d{1,2})?(?:sus[24])?(?:add\d{1,2})?(?:\/[A-G](?:#|b)?)?$/i;
-export var CHORD_READER_VERSION = 3;
+export var CHORD_READER_VERSION = 4;
 var ocrWorkerPromise = null;
 
 if (pdfjsLib) {
@@ -21,12 +21,17 @@ export function cleanToken(raw) {
         .replace(/[Δ∆]/g, 'maj')
         .replace(/°/g, 'dim')
         .replace(/ø/g, 'm7b5')
-        .replace(/^[([{"'%]+|[)\]}"',.:;]+$/g, '');
+        .replace(/^[([{"'%]+|[)\]}"'*,.:;]+$/g, '')
+        .replace(/\*+$/g, '');
     token = token.replace(/^([A-GH](?:#|b)?)\+/i, '$1aug');
     token = token.replace(/^([A-GH](?:#|b)?)-/i, '$1m');
     token = token.replace(/^H(?=[#b]|m|maj|min|dim|sus|add|aug|\d)/i, 'B');
     token = token.replace(/mai(?=\d)/i, 'maj');
     return token;
+}
+
+export function isNoChordMarker(token) {
+    return /^N\.?C\.?$/i.test(String(token || '').trim());
 }
 
 export function normalizeChord(token) {
@@ -94,8 +99,7 @@ export function extractChords(text) {
     String(text || '').split(/\n/).forEach(function (line) {
         var tokens = mergeChordTokens(
             line.split(/[\s,;|]+/).map(cleanToken).filter(Boolean).filter(function (token) {
-                var upper = token.toUpperCase();
-                return upper !== 'N.C.' && upper !== 'NC';
+                return !isNoChordMarker(token);
             })
         );
         var parsed = tokens.map(function (token) {

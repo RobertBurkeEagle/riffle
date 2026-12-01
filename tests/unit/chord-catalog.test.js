@@ -18,9 +18,22 @@ import { renderChordDiagramHtml } from '../../src/ui/chord-diagram.js';
 
 describe('chord-catalog', () => {
   it('parses and normalizes symbols', () => {
-    assert.deepEqual(parseChordSymbol('Em'), { root: 'E', quality: 'minor', suffix: 'm' });
+    assert.deepEqual(parseChordSymbol('Em'), {
+      root: 'E',
+      quality: 'minor',
+      suffix: 'm',
+      bass: null
+    });
+    assert.deepEqual(parseChordSymbol('D/F#'), {
+      root: 'D',
+      quality: 'major',
+      suffix: '',
+      bass: 'F#'
+    });
     assert.equal(normalizeSymbol('Fmaj7'), 'Fmaj7');
     assert.equal(normalizeSymbol('Bb'), 'A#');
+    assert.equal(normalizeSymbol('D/F#'), 'D/F#');
+    assert.equal(normalizeSymbol('C/E'), 'C/E');
     assert.equal(chordSymbolFor('G', 'major'), 'G');
     assert.equal(chordSymbolFor('A', 'm7'), 'Am7');
   });

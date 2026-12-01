@@ -45,22 +45,28 @@ function rootIndex(root) {
  * @param {number} semitones
  * @returns {string}
  */
+function shiftRoot(root, steps) {
+  const idx = rootIndex(root);
+  if (idx === null) return root;
+  const preferFlats = root.includes('b');
+  const scale = preferFlats ? NOTE_FLATS : NOTE_SHARPS;
+  return scale[(idx + steps + 120) % 12];
+}
+
 export function transposeChord(symbol, semitones) {
   if (!symbol || typeof symbol !== 'string') return symbol;
   const { value: steps } = clampTranspose(semitones);
   if (steps === 0) return symbol;
 
-  const match = symbol.trim().match(/^([A-G](?:#|b)?)(.*)$/);
+  const match = symbol.trim().match(/^([A-G](?:#|b)?)([^/]*)(?:\/([A-G](?:#|b)?))?$/);
   if (!match) return symbol;
 
-  const [, root, suffix] = match;
-  const idx = rootIndex(root);
-  if (idx === null) return symbol;
+  const [, root, suffix, bass] = match;
+  if (rootIndex(root) === null) return symbol;
 
-  const preferFlats = root.includes('b');
-  const scale = preferFlats ? NOTE_FLATS : NOTE_SHARPS;
-  const next = scale[(idx + steps + 120) % 12];
-  return next + suffix;
+  const next = shiftRoot(root, steps);
+  if (!bass) return next + suffix;
+  return `${next}${suffix}/${shiftRoot(bass, steps)}`;
 }
 
 /**

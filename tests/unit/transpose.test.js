@@ -14,6 +14,8 @@ describe('transpose', () => {
     assert.equal(transposeChord('Fmaj7', 1), 'F#maj7');
     assert.equal(transposeChord('Am', -2), 'Gm');
     assert.equal(transposeChord('Bb', 2), 'C');
+    assert.equal(transposeChord('D/F#', 2), 'E/G#');
+    assert.equal(transposeChord('C/E', -1), 'B/D#');
   });
 
   it('clamps outside safe range', () => {

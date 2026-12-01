@@ -71,14 +71,26 @@ import {
   acceptChords,
   sanitizeReviewSymbols,
   extractChords,
-  LIBRARY_MEDIA_CAP_BYTES
+  normalizeLibraryItem,
+  getSheetPages,
+  listLibraryFolders,
+  addLibraryFolder,
+  updateLibraryFolder,
+  deleteLibraryFolder,
+  reorderLibraryFolders,
+  FOLDER_COLORS,
+  folderColorHex,
+  LIBRARY_MEDIA_CAP_BYTES,
+  LIBRARY_PAGES_CAP_BYTES,
+  LIBRARY_MAX_PAGES
 } from './domain/library.js';
 import {
   detectChordsFromFile,
   isAllowedLibraryFile,
   libraryFileType,
   readFileAsDataUrl,
-  ensurePdfWorker
+  ensurePdfWorker,
+  mediaPagesFromFile
 } from './domain/extract-scan.js';
 import { renderChordDiagramHtml } from './ui/chord-diagram.js';
 import {
@@ -139,6 +151,16 @@ let selectedSheetId = null;
 let sheetsQuery = '';
 let sheetsFilter = 'all';
 let sheetsSort = 'updated';
+/** @type {Set<string>} */
+let sheetsExpandedFolders = new Set(['__unfiled__']);
+let sheetsPreviewPageIndex = 0;
+let sheetsFullscreenOpen = false;
+/** @type {string|null} */
+let sheetDragId = null;
+/** @type {string|null} */
+let folderDragId = null;
+/** @type {string|null} */
+let sheetsColorPickerFolderId = null;
 let promptRefreshTimer = null;
 let activeDialogId = null;
 let dialogReturnFocus = null;
@@ -168,6 +190,7 @@ function ensureProfileShape() {
   if (!Array.isArray(currentUser.knownSongs)) currentUser.knownSongs = [];
   if (!Array.isArray(currentUser.chordBank)) currentUser.chordBank = [];
   if (!Array.isArray(currentUser.library)) currentUser.library = [];
+  if (!Array.isArray(currentUser.libraryFolders)) currentUser.libraryFolders = [];
   if (!currentUser.learningFocus) currentUser.learningFocus = 'balanced';
   if (!currentUser.preferences) currentUser.preferences = {};
   if (currentUser.preferences.assistantEnabled === undefined) {
@@ -1798,6 +1821,7 @@ function importProfile(event) {
       migrateRoadmapsOnProfile(currentUser);
       currentUser.chordBank = incoming.chordBank || currentUser.chordBank;
       currentUser.library = incoming.library || currentUser.library;
+      currentUser.libraryFolders = incoming.libraryFolders || currentUser.libraryFolders || [];
       currentUser.dayCount = incoming.dayCount || currentUser.dayCount;
       rebuildLearningPrompt();
       persistCurrentUser();
@@ -2699,7 +2723,265 @@ function formatSheetDate(iso) {
 
 function selectedSheet() {
   if (!currentUser || !selectedSheetId) return null;
-  return getLibraryItem(currentUser.library || [], selectedSheetId);
+  return normalizeLibraryItem(getLibraryItem(currentUser.library || [], selectedSheetId));
+}
+
+function sheetPreviewPages(item = selectedSheet()) {
+  if (!item) return [];
+  const pages = getSheetPages(item);
+  if (pages.length) return pages;
+  if (item.textContent) return [];
+  return [];
+}
+
+function clampSheetPreviewPage(item = selectedSheet()) {
+  const pages = sheetPreviewPages(item);
+  const max = Math.max(0, pages.length - 1);
+  sheetsPreviewPageIndex = Math.min(Math.max(0, sheetsPreviewPageIndex), max);
+  return pages;
+}
+
+function renderSheetPageControls(item) {
+  const controls = document.getElementById('sheets-page-controls');
+  const label = document.getElementById('sheets-page-label');
+  const prevBtn = document.getElementById('sheets-page-prev');
+  const nextBtn = document.getElementById('sheets-page-next');
+  const fullscreenPages = document.getElementById('sheets-fullscreen-pages');
+  const fullscreenLabel = document.getElementById('sheets-fullscreen-page-label');
+  const pages = sheetPreviewPages(item);
+  const show = Boolean(item);
+  const multi = pages.length > 1;
+  if (controls) {
+    controls.classList.toggle('hidden', !show);
+    controls.hidden = !show;
+  }
+  const text = multi
+    ? `Page ${sheetsPreviewPageIndex + 1} of ${pages.length}`
+    : pages.length === 1
+      ? '1 page'
+      : 'No image pages yet';
+  if (label) label.textContent = text;
+  if (prevBtn) {
+    prevBtn.hidden = !multi;
+    prevBtn.disabled = !multi;
+  }
+  if (nextBtn) {
+    nextBtn.hidden = !multi;
+    nextBtn.disabled = !multi;
+  }
+  if (fullscreenPages) {
+    fullscreenPages.classList.toggle('hidden', !multi);
+    fullscreenPages.hidden = !multi;
+  }
+  if (fullscreenLabel) fullscreenLabel.textContent = multi ? text : '';
+}
+
+function renderSheetPreviewContent(item, targetEl, { interactive = false } = {}) {
+  if (!targetEl) return false;
+  const pages = clampSheetPreviewPage(item);
+  let clickable = false;
+  if (pages.length) {
+    const src = pages[sheetsPreviewPageIndex] || pages[0];
+    targetEl.innerHTML = `<img src="${escapeAttrHtml(src)}" alt="${escapeAttrHtml(
+      `${item.title || 'Sheet'} page ${sheetsPreviewPageIndex + 1}`
+    )}">`;
+    clickable = true;
+  } else if (item.mediaDataUrl && item.type === 'pdf') {
+    targetEl.innerHTML = `<p class="text-sm text-app-muted mb-2">Embedded PDF preview not available in-browser. Chart text from extract:</p><pre>${escapeHtmlText(
+      item.textContent || '(no text extracted)'
+    )}</pre>`;
+    clickable = Boolean(item.textContent);
+  } else if (item.textContent) {
+    targetEl.innerHTML = `<pre>${escapeHtmlText(item.textContent)}</pre>`;
+    clickable = true;
+  } else {
+    targetEl.innerHTML = `<p class="text-sm text-app-muted">No preview yet for this sheet.</p>`;
+  }
+  if (interactive) {
+    targetEl.classList.toggle('is-clickable', clickable);
+    targetEl.onclick = clickable ? () => openSheetFullscreen() : null;
+    targetEl.setAttribute('role', clickable ? 'button' : 'presentation');
+    if (clickable) {
+      targetEl.tabIndex = 0;
+      targetEl.onkeydown = (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          openSheetFullscreen();
+        }
+      };
+    } else {
+      targetEl.removeAttribute('tabindex');
+      targetEl.onkeydown = null;
+    }
+  }
+  return clickable;
+}
+
+function syncSheetFullscreenUi() {
+  const overlay = document.getElementById('sheets-fullscreen');
+  const title = document.getElementById('sheets-fullscreen-title');
+  const stage = document.getElementById('sheets-fullscreen-stage');
+  const item = selectedSheet();
+  if (!overlay) return;
+  if (!sheetsFullscreenOpen || !item) {
+    sheetsFullscreenOpen = false;
+    overlay.classList.add('hidden');
+    overlay.hidden = true;
+    if (stage) stage.innerHTML = '';
+    return;
+  }
+  overlay.classList.remove('hidden');
+  overlay.hidden = false;
+  if (title) title.textContent = item.title || 'Sheet music';
+  renderSheetPreviewContent(item, stage, { interactive: false });
+  renderSheetPageControls(item);
+}
+
+function openSheetFullscreen() {
+  const item = selectedSheet();
+  if (!item) return;
+  const pages = sheetPreviewPages(item);
+  if (!pages.length && !item.textContent) return;
+  sheetsFullscreenOpen = true;
+  syncSheetFullscreenUi();
+}
+
+function closeSheetFullscreen() {
+  if (!sheetsFullscreenOpen) return;
+  sheetsFullscreenOpen = false;
+  syncSheetFullscreenUi();
+}
+
+function shiftSheetPreviewPage(delta) {
+  const item = selectedSheet();
+  const pages = sheetPreviewPages(item);
+  if (pages.length < 2) return;
+  sheetsPreviewPageIndex =
+    (sheetsPreviewPageIndex + delta + pages.length) % pages.length;
+  renderSheetsDetail();
+  if (sheetsFullscreenOpen) syncSheetFullscreenUi();
+}
+
+function sheetListItemHtml(item) {
+  const chords = item.extractedChords || [];
+  const active = item.id === selectedSheetId ? ' is-active' : '';
+  const star = item.favorite ? '★ ' : '';
+  const pageCount = getSheetPages(item).length;
+  const pageHint = pageCount > 1 ? ` · ${pageCount} pages` : '';
+  return `
+    <li role="listitem">
+      <button type="button" class="sheets-list-item${active}" draggable="true"
+              data-sheet-id="${escapeAttrHtml(item.id)}"
+              onclick="selectSheet('${escapeJsString(item.id)}')"
+              ondragstart="onSheetDragStart(event, '${escapeJsString(item.id)}')"
+              ondragend="onSheetDragEnd(event)">
+        <div class="sheets-list-item__title">
+          <span>${star}${escapeHtmlText(item.title)}</span>
+          <span class="text-xs text-app-muted">${escapeHtmlText(item.type)}${escapeHtmlText(pageHint)}</span>
+        </div>
+        <p class="sheets-list-item__meta">
+          ${
+            chords.length
+              ? escapeHtmlText(chords.slice(0, 6).join(' · ')) + (chords.length > 6 ? '…' : '')
+              : 'No chords yet'
+          }
+          · ${escapeHtmlText(formatSheetDate(item.updatedAt))}
+        </p>
+      </button>
+    </li>`;
+}
+
+function folderColorSwatchesHtml(folderId, activeColor) {
+  const noneActive = !activeColor ? ' is-active' : '';
+  const swatches = [
+    `<button type="button" class="sheets-folder-swatch sheets-folder-swatch--none${noneActive}"
+             title="No color"
+             aria-label="No color"
+             onclick="setLibraryFolderColor('${escapeJsString(folderId)}', null)"></button>`
+  ];
+  for (const color of FOLDER_COLORS) {
+    const active = activeColor === color.id ? ' is-active' : '';
+    swatches.push(
+      `<button type="button" class="sheets-folder-swatch${active}"
+               style="--folder-swatch:${escapeAttrHtml(color.hex)}"
+               title="${escapeAttrHtml(color.label)}"
+               aria-label="${escapeAttrHtml(color.label)}"
+               onclick="setLibraryFolderColor('${escapeJsString(folderId)}', '${escapeJsString(
+                 color.id
+               )}')"></button>`
+    );
+  }
+  return `<div class="sheets-folder-swatches" role="group" aria-label="Folder colors">${swatches.join(
+    ''
+  )}</div>`;
+}
+
+function folderGroupHtml(folderId, name, items, { canEdit = false, color = null } = {}) {
+  const expanded = sheetsExpandedFolders.has(folderId);
+  const colorOpen = sheetsColorPickerFolderId === folderId;
+  const chevron = expanded ? '▾' : '▸';
+  const isRealFolder = folderId !== '__unfiled__';
+  const hex = folderColorHex(color);
+  const colorClass = [
+    hex ? 'has-color' : '',
+    expanded ? 'is-expanded' : '',
+    colorOpen ? 'is-color-open' : '',
+    isRealFolder ? 'is-draggable' : ''
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const colorStyle = hex ? ` style="--folder-color:${escapeAttrHtml(hex)}"` : '';
+  const actions = canEdit
+    ? `<div class="sheets-folder-actions">
+         <button type="button" class="sheets-folder-action${
+           colorOpen ? ' is-active' : ''
+         }" aria-expanded="${colorOpen ? 'true' : 'false'}"
+                 onclick="toggleLibraryFolderColorPicker('${escapeJsString(folderId)}')">Color</button>
+         <button type="button" class="sheets-folder-action" onclick="renameLibraryFolder('${escapeJsString(
+           folderId
+         )}')">Rename</button>
+         <button type="button" class="sheets-folder-action" onclick="removeLibraryFolder('${escapeJsString(
+           folderId
+         )}')">Delete</button>
+         ${
+           colorOpen
+             ? folderColorSwatchesHtml(folderId, color)
+             : ''
+         }
+       </div>`
+    : '';
+  const folderDragAttrs = isRealFolder
+    ? `draggable="true"
+               ondragstart="onFolderDragStart(event, '${escapeJsString(folderId)}')"
+               ondragend="onFolderDragEnd(event)"`
+    : '';
+  return `
+    <div class="sheets-folder-group${colorClass ? ` ${colorClass}` : ''}" role="listitem" data-folder-id="${escapeAttrHtml(
+      folderId
+    )}"${colorStyle}
+         ondragover="onSheetFolderDragOver(event, '${escapeJsString(folderId)}')"
+         ondragleave="onSheetFolderDragLeave(event)"
+         ondrop="onSheetFolderDrop(event, '${escapeJsString(folderId)}')">
+      <div class="sheets-folder-bar">
+        <button type="button" class="sheets-folder-head" ${folderDragAttrs}
+                onclick="toggleLibraryFolderExpanded('${escapeJsString(
+                  folderId
+                )}')" aria-expanded="${expanded ? 'true' : 'false'}">
+          <span class="sheets-folder-head__chevron" aria-hidden="true">${chevron}</span>
+          <span class="sheets-folder-head__swatch" aria-hidden="true"></span>
+          <span class="sheets-folder-head__name">${escapeHtmlText(name)}</span>
+          <span class="sheets-folder-head__count">${items.length}</span>
+        </button>
+        ${actions}
+      </div>
+      <ul class="sheets-folder-items" ${expanded ? '' : 'hidden'}>
+        ${
+          items.length
+            ? items.map(sheetListItemHtml).join('')
+            : '<li class="text-sm text-app-muted px-3 py-2">Empty folder</li>'
+        }
+      </ul>
+    </div>`;
 }
 
 function renderLibraryReview() {
@@ -2752,10 +3034,11 @@ function renderSheetsList() {
     filter: sheetsFilter,
     sort: sheetsSort
   });
+  const folders = listLibraryFolders(currentUser.libraryFolders || []);
   if (count) count.textContent = String(items.length);
-  if (!items.length) {
+  if (!items.length && !folders.length) {
     list.innerHTML =
-      '<li class="text-sm text-app-muted p-3">No sheets match — import a file or clear filters.</li>';
+      '<p class="text-sm text-app-muted p-3">No sheets match — import a file or clear filters.</p>';
     return;
   }
   if (selectedSheetId && !items.some((item) => item.id === selectedSheetId)) {
@@ -2763,30 +3046,49 @@ function renderSheetsList() {
   } else if (!selectedSheetId && items[0]) {
     selectedSheetId = items[0].id;
   }
-  list.innerHTML = items
-    .map((item) => {
-      const chords = item.extractedChords || [];
-      const active = item.id === selectedSheetId ? ' is-active' : '';
-      const star = item.favorite ? '★ ' : '';
-      return `
-        <li>
-          <button type="button" class="sheets-list-item${active}" onclick="selectSheet('${escapeJsString(item.id)}')">
-            <div class="sheets-list-item__title">
-              <span>${star}${escapeHtmlText(item.title)}</span>
-              <span class="text-xs text-app-muted">${escapeHtmlText(item.type)}</span>
-            </div>
-            <p class="sheets-list-item__meta">
-              ${
-                chords.length
-                  ? escapeHtmlText(chords.slice(0, 6).join(' · ')) + (chords.length > 6 ? '…' : '')
-                  : 'No chords yet'
-              }
-              · ${escapeHtmlText(formatSheetDate(item.updatedAt))}
-            </p>
-          </button>
-        </li>`;
+
+  const byFolder = new Map();
+  for (const folder of folders) byFolder.set(folder.id, []);
+  const unfiled = [];
+  for (const item of items) {
+    if (item.folderId && byFolder.has(item.folderId)) byFolder.get(item.folderId).push(item);
+    else unfiled.push(item);
+  }
+
+  const searching = Boolean(String(sheetsQuery || '').trim()) || sheetsFilter !== 'all';
+  if (searching) {
+    list.innerHTML = items.length
+      ? `<ul class="sheets-folder-items">${items.map(sheetListItemHtml).join('')}</ul>`
+      : '<p class="text-sm text-app-muted p-3">No sheets match — import a file or clear filters.</p>';
+    return;
+  }
+
+  const parts = folders.map((folder) =>
+    folderGroupHtml(folder.id, folder.name, byFolder.get(folder.id) || [], {
+      canEdit: true,
+      color: folder.color
     })
-    .join('');
+  );
+  parts.push(folderGroupHtml('__unfiled__', 'Unfiled', unfiled));
+  list.innerHTML = parts.join('');
+}
+
+function renderSheetsFolderSelect(item) {
+  const select = document.getElementById('sheets-folder-select');
+  if (!select || !currentUser) return;
+  const folders = listLibraryFolders(currentUser.libraryFolders || []);
+  const current = item?.folderId || '';
+  select.innerHTML =
+    `<option value="">Unfiled</option>` +
+    folders
+      .map(
+        (folder) =>
+          `<option value="${escapeAttrHtml(folder.id)}"${
+            folder.id === current ? ' selected' : ''
+          }>${escapeHtmlText(folder.name)}</option>`
+      )
+      .join('');
+  if (document.activeElement !== select) select.value = current;
 }
 
 function renderSheetsDetail() {
@@ -2797,6 +3099,7 @@ function renderSheetsDetail() {
   if (!item) {
     empty.classList.remove('hidden');
     detail.classList.add('hidden');
+    closeSheetFullscreen();
     renderLibraryReview();
     return;
   }
@@ -2813,14 +3116,17 @@ function renderSheetsDetail() {
   const preview = document.getElementById('sheets-preview');
   const chips = document.getElementById('sheets-chord-chips');
   const chords = item.extractedChords || [];
+  const pages = clampSheetPreviewPage(item);
 
   if (titleInput && document.activeElement !== titleInput) titleInput.value = item.title || '';
   if (notesInput && document.activeElement !== notesInput) notesInput.value = item.notes || '';
   if (tagsInput && document.activeElement !== tagsInput) {
     tagsInput.value = (item.tags || []).join(', ');
   }
+  renderSheetsFolderSelect(item);
   if (meta) {
-    meta.textContent = `${item.type} · updated ${formatSheetDate(item.updatedAt)}${
+    const pagePart = pages.length > 1 ? ` · ${pages.length} pages` : '';
+    meta.textContent = `${item.type}${pagePart} · updated ${formatSheetDate(item.updatedAt)}${
       item.lastExtractAt ? ` · extracted ${formatSheetDate(item.lastExtractAt)}` : ''
     }`;
   }
@@ -2832,19 +3138,9 @@ function renderSheetsDetail() {
   if (practiceBtn) practiceBtn.disabled = !chords.length;
   if (bankBtn) bankBtn.disabled = !chords.length;
 
-  if (preview) {
-    if (item.mediaDataUrl && (item.type === 'image' || item.type === 'pdf')) {
-      if (item.type === 'image' || String(item.mediaDataUrl).startsWith('data:image')) {
-        preview.innerHTML = `<img src="${escapeAttrHtml(item.mediaDataUrl)}" alt="${escapeAttrHtml(item.title)}">`;
-      } else {
-        preview.innerHTML = `<p class="text-sm text-app-muted mb-2">Embedded PDF preview not available in-browser. Chart text from extract:</p><pre>${escapeHtmlText(item.textContent || '(no text extracted)')}</pre>`;
-      }
-    } else if (item.textContent) {
-      preview.innerHTML = `<pre>${escapeHtmlText(item.textContent)}</pre>`;
-    } else {
-      preview.innerHTML = `<p class="text-sm text-app-muted">No preview yet for this sheet.</p>`;
-    }
-  }
+  renderSheetPreviewContent(item, preview, { interactive: true });
+  renderSheetPageControls(item);
+  if (sheetsFullscreenOpen) syncSheetFullscreenUi();
 
   if (chips) {
     chips.innerHTML = chords.length
@@ -2861,6 +3157,7 @@ function renderSheets() {
   ensureProfileShape();
   if (selectedSheetId && !getLibraryItem(currentUser?.library || [], selectedSheetId)) {
     selectedSheetId = null;
+    closeSheetFullscreen();
   }
   renderSheetsStats();
   renderSheetsList();
@@ -2877,9 +3174,250 @@ function onSheetsQueryChange() {
 
 function selectSheet(itemId) {
   selectedSheetId = itemId;
+  sheetsPreviewPageIndex = 0;
   document.getElementById('sheets-chart-editor')?.classList.add('hidden');
   renderSheetsList();
   renderSheetsDetail();
+}
+
+function toggleLibraryFolderExpanded(folderId) {
+  if (sheetsExpandedFolders.has(folderId)) sheetsExpandedFolders.delete(folderId);
+  else sheetsExpandedFolders.add(folderId);
+  if (sheetsColorPickerFolderId && sheetsColorPickerFolderId !== folderId) {
+    sheetsColorPickerFolderId = null;
+  }
+  renderSheetsList();
+}
+
+function toggleLibraryFolderColorPicker(folderId) {
+  sheetsColorPickerFolderId =
+    sheetsColorPickerFolderId === folderId ? null : folderId;
+  renderSheetsList();
+}
+
+function createLibraryFolder() {
+  if (!currentUser) return;
+  ensureProfileShape();
+  const name = window.prompt('Folder name', 'Setlist');
+  if (name == null) return;
+  try {
+    const created = addLibraryFolder(currentUser.libraryFolders, { name });
+    currentUser.libraryFolders = created.folders;
+    sheetsExpandedFolders.add(created.folder.id);
+    persistCurrentUser();
+    setLibraryStatus(`Created folder “${created.folder.name}”.`);
+    renderSheets();
+  } catch (err) {
+    setLibraryStatus(err?.message || 'Could not create folder.');
+  }
+}
+
+function renameLibraryFolder(folderId) {
+  if (!currentUser) return;
+  const folder = (currentUser.libraryFolders || []).find((entry) => entry.id === folderId);
+  if (!folder) return;
+  const name = window.prompt('Rename folder', folder.name);
+  if (name == null) return;
+  try {
+    const updated = updateLibraryFolder(currentUser.libraryFolders, folderId, { name });
+    currentUser.libraryFolders = updated.folders;
+    persistCurrentUser();
+    setLibraryStatus(`Renamed folder to “${updated.folder.name}”.`);
+    renderSheets();
+  } catch (err) {
+    setLibraryStatus(err?.message || 'Could not rename folder.');
+  }
+}
+
+function removeLibraryFolder(folderId) {
+  if (!currentUser) return;
+  const folder = (currentUser.libraryFolders || []).find((entry) => entry.id === folderId);
+  if (!folder) return;
+  if (!window.confirm(`Delete folder “${folder.name}”? Songs inside stay in the library as unfiled.`)) {
+    return;
+  }
+  const removed = deleteLibraryFolder(currentUser.libraryFolders, currentUser.library, folderId);
+  currentUser.libraryFolders = removed.folders;
+  currentUser.library = removed.library;
+  sheetsExpandedFolders.delete(folderId);
+  persistCurrentUser();
+  setLibraryStatus(`Deleted folder “${folder.name}”.`);
+  renderSheets();
+}
+
+function saveSelectedSheetFolder() {
+  const item = selectedSheet();
+  if (!currentUser || !item) return;
+  const folderId = document.getElementById('sheets-folder-select')?.value || null;
+  moveSheetToFolder(item.id, folderId || null);
+}
+
+function moveSheetToFolder(itemId, folderId) {
+  if (!currentUser || !itemId) return false;
+  ensureProfileShape();
+  const item = getLibraryItem(currentUser.library || [], itemId);
+  if (!item) return false;
+  const nextFolderId = folderId && folderId !== '__unfiled__' ? folderId : null;
+  if ((item.folderId || null) === nextFolderId) return false;
+  if (nextFolderId && !(currentUser.libraryFolders || []).some((folder) => folder.id === nextFolderId)) {
+    return false;
+  }
+  const updated = updateLibraryItem(currentUser.library, itemId, {
+    folderId: nextFolderId
+  });
+  currentUser.library = updated.library;
+  sheetsExpandedFolders.add(nextFolderId || '__unfiled__');
+  persistCurrentUser();
+  const folderName = nextFolderId
+    ? (currentUser.libraryFolders || []).find((folder) => folder.id === nextFolderId)?.name ||
+      'folder'
+    : 'Unfiled';
+  setLibraryStatus(`Moved “${item.title}” to ${folderName}.`);
+  renderSheets();
+  return true;
+}
+
+function clearSheetFolderDropTargets() {
+  document
+    .querySelectorAll('.sheets-folder-group.is-drop-target, .sheets-folder-group.is-folder-drop-target')
+    .forEach((el) => {
+      el.classList.remove('is-drop-target', 'is-folder-drop-target');
+    });
+}
+
+function parseLibraryDragPayload(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return null;
+  if (text.startsWith('sheet:')) return { kind: 'sheet', id: text.slice(6) };
+  if (text.startsWith('folder:')) return { kind: 'folder', id: text.slice(7) };
+  // Legacy plain sheet ids
+  return { kind: 'sheet', id: text };
+}
+
+function onSheetDragStart(event, itemId) {
+  sheetDragId = itemId;
+  folderDragId = null;
+  event.stopPropagation();
+  event.currentTarget?.classList.add('is-dragging');
+  event.dataTransfer?.setData('text/plain', `sheet:${itemId}`);
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+}
+
+function onSheetDragEnd(event) {
+  sheetDragId = null;
+  event.currentTarget?.classList.remove('is-dragging');
+  clearSheetFolderDropTargets();
+}
+
+function onFolderDragStart(event, folderId) {
+  if (!folderId || folderId === '__unfiled__') {
+    event.preventDefault();
+    return;
+  }
+  folderDragId = folderId;
+  sheetDragId = null;
+  sheetsColorPickerFolderId = null;
+  const group = event.currentTarget?.closest('.sheets-folder-group');
+  group?.classList.add('is-dragging');
+  event.dataTransfer?.setData('text/plain', `folder:${folderId}`);
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+}
+
+function onFolderDragEnd(event) {
+  folderDragId = null;
+  const group = event.currentTarget?.closest('.sheets-folder-group');
+  group?.classList.remove('is-dragging');
+  clearSheetFolderDropTargets();
+}
+
+function onSheetFolderDragOver(event, folderId) {
+  const draggingFolder = Boolean(folderDragId);
+  const draggingSheet = Boolean(sheetDragId);
+  if (!draggingFolder && !draggingSheet && !event.dataTransfer?.types?.includes('text/plain')) {
+    return;
+  }
+  // Folders reorder onto other real folders only; sheets can land anywhere including Unfiled.
+  if (draggingFolder && (folderId === '__unfiled__' || folderId === folderDragId)) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+  const group = event.currentTarget;
+  if (draggingFolder) {
+    group?.classList.add('is-folder-drop-target');
+    group?.classList.remove('is-drop-target');
+    return;
+  }
+  group?.classList.add('is-drop-target');
+  group?.classList.remove('is-folder-drop-target');
+  if (folderId && folderId !== '__unfiled__' && !sheetsExpandedFolders.has(folderId)) {
+    sheetsExpandedFolders.add(folderId);
+    const items = group?.querySelector('.sheets-folder-items');
+    if (items) items.hidden = false;
+    const head = group?.querySelector('.sheets-folder-head');
+    if (head) head.setAttribute('aria-expanded', 'true');
+    const chevron = group?.querySelector('.sheets-folder-head__chevron');
+    if (chevron) chevron.textContent = '▾';
+  }
+}
+
+function onSheetFolderDragLeave(event) {
+  const group = event.currentTarget;
+  if (!group) return;
+  const related = event.relatedTarget;
+  if (related && group.contains(related)) return;
+  group.classList.remove('is-drop-target', 'is-folder-drop-target');
+}
+
+function onSheetFolderDrop(event, folderId) {
+  event.preventDefault();
+  event.currentTarget?.classList.remove('is-drop-target', 'is-folder-drop-target');
+  const payload =
+    (folderDragId ? { kind: 'folder', id: folderDragId } : null) ||
+    (sheetDragId ? { kind: 'sheet', id: sheetDragId } : null) ||
+    parseLibraryDragPayload(event.dataTransfer?.getData('text/plain'));
+  sheetDragId = null;
+  folderDragId = null;
+  if (!payload?.id) return;
+  if (payload.kind === 'folder') {
+    moveFolderBefore(payload.id, folderId === '__unfiled__' ? null : folderId);
+    return;
+  }
+  moveSheetToFolder(payload.id, folderId);
+}
+
+function moveFolderBefore(sourceId, targetId) {
+  if (!currentUser || !sourceId) return;
+  if (sourceId === targetId) return;
+  ensureProfileShape();
+  const next = reorderLibraryFolders(currentUser.libraryFolders || [], sourceId, targetId);
+  currentUser.libraryFolders = next;
+  persistCurrentUser();
+  const moved = next.find((folder) => folder.id === sourceId);
+  setLibraryStatus(moved ? `Moved folder “${moved.name}”.` : 'Folder order updated.');
+  renderSheetsList();
+}
+
+function setLibraryFolderColor(folderId, color) {
+  if (!currentUser || !folderId || folderId === '__unfiled__') return;
+  ensureProfileShape();
+  try {
+    const updated = updateLibraryFolder(currentUser.libraryFolders, folderId, {
+      color
+    });
+    if (!updated.folder) return;
+    currentUser.libraryFolders = updated.folders;
+    sheetsColorPickerFolderId = null;
+    persistCurrentUser();
+    setLibraryStatus(
+      color
+        ? `Set “${updated.folder.name}” to ${
+            FOLDER_COLORS.find((entry) => entry.id === color)?.label || 'color'
+          }.`
+        : `Cleared color on “${updated.folder.name}”.`
+    );
+    renderSheetsList();
+  } catch (err) {
+    setLibraryStatus(err?.message || 'Could not update folder color.');
+  }
 }
 
 function toggleLibraryPaste() {
@@ -2928,26 +3466,79 @@ async function importLibraryPaste() {
 async function importLibraryFile(event) {
   if (!currentUser) return;
   const input = event?.target;
-  const file = input?.files?.[0];
+  const files = input?.files ? Array.from(input.files) : [];
   if (input) input.value = '';
-  if (!file) return;
-  if (!isAllowedLibraryFile(file)) {
-    setLibraryStatus('Use a .txt, .pdf, .png, .jpg, .jpeg, or .webp file.');
+  if (!files.length) return;
+
+  const invalid = files.find((file) => !isAllowedLibraryFile(file));
+  if (invalid) {
+    setLibraryStatus('Use .txt, .pdf, .png, .jpg, .jpeg, or .webp files.');
     return;
   }
+
   ensureProfileShape();
   ensurePdfWorker();
-  setLibraryStatus(`Reading ${file.name}…`);
+
+  const imageFiles = files.filter((file) => libraryFileType(file) === 'image');
+  const otherFiles = files.filter((file) => libraryFileType(file) !== 'image');
+
   try {
+    // Multiple images in one pick become one multi-page sheet.
+    if (imageFiles.length > 1 && otherFiles.length === 0) {
+      setLibraryStatus(`Reading ${imageFiles.length} pages…`);
+      const pages = [];
+      const texts = [];
+      for (const file of imageFiles.slice(0, LIBRARY_MAX_PAGES)) {
+        const pageUrls = await mediaPagesFromFile(file, {
+          maxPages: 1,
+          maxBytes: LIBRARY_PAGES_CAP_BYTES
+        });
+        if (pageUrls[0]) pages.push(pageUrls[0]);
+        const detection = await detectChordsFromFile(file);
+        if (detection.text) texts.push(detection.text);
+      }
+      if (!pages.length) throw new Error('Could not read those images.');
+      const textContent = texts.join('\n\n');
+      const title =
+        imageFiles[0].name.replace(/\.[^.]+$/, '') || `Sheet (${pages.length} pages)`;
+      const { library, item } = addLibraryItem(currentUser.library, {
+        title,
+        type: 'image',
+        textContent,
+        mediaPages: pages,
+        byteSize: pages.reduce((sum, page) => sum + Math.ceil((page.length * 3) / 4), 0)
+      });
+      currentUser.library = library;
+      persistCurrentUser();
+      const result = extractChords({ text: textContent });
+      beginLibraryReview(item.id, item.title, result);
+      afterSheetSaved(
+        item,
+        result.status === 'ok'
+          ? `Saved “${item.title}” with ${pages.length} pages and ${result.candidates.length} chord candidates.`
+          : `Saved “${item.title}” with ${pages.length} pages. ${
+              result.warnings[0] || 'Edit chords manually.'
+            }`
+      );
+      return;
+    }
+
+    const file = files[0];
+    setLibraryStatus(`Reading ${file.name}…`);
     const type = libraryFileType(file);
     let textContent = null;
     let mediaDataUrl = null;
+    let mediaPages = [];
     let detection = null;
     if (type === 'text') {
       textContent = await file.text();
       detection = { text: textContent, result: extractChords({ text: textContent }) };
     } else {
-      mediaDataUrl = await readFileAsDataUrl(file, LIBRARY_MEDIA_CAP_BYTES);
+      mediaPages = await mediaPagesFromFile(file, {
+        maxPages: LIBRARY_MAX_PAGES,
+        maxBytes: LIBRARY_PAGES_CAP_BYTES
+      });
+      mediaDataUrl = mediaPages[0] || (await readFileAsDataUrl(file, LIBRARY_MEDIA_CAP_BYTES));
       detection = await detectChordsFromFile(file);
       textContent = detection.text;
     }
@@ -2957,23 +3548,82 @@ async function importLibraryFile(event) {
       type,
       textContent,
       mediaDataUrl,
+      mediaPages,
       byteSize: file.size
     });
     currentUser.library = library;
     persistCurrentUser();
     beginLibraryReview(item.id, item.title, detection.result);
+    const pageNote = mediaPages.length > 1 ? ` (${mediaPages.length} pages)` : '';
     const warn =
-      !mediaDataUrl && type !== 'text'
+      !mediaPages.length && !mediaDataUrl && type !== 'text'
         ? ' File was too large to embed; extract was still run.'
         : '';
     afterSheetSaved(
       item,
       detection.result.status === 'ok'
-        ? `Saved “${item.title}” with ${detection.result.candidates.length} chord candidates.${warn}`
-        : `Saved “${item.title}”. ${detection.result.warnings[0] || 'Edit chords manually.'}${warn}`
+        ? `Saved “${item.title}”${pageNote} with ${detection.result.candidates.length} chord candidates.${warn}`
+        : `Saved “${item.title}”${pageNote}. ${
+            detection.result.warnings[0] || 'Edit chords manually.'
+          }${warn}`
     );
   } catch (err) {
     setLibraryStatus(err?.message || 'Could not import file.');
+  }
+}
+
+async function addPagesToSelectedSheet(event) {
+  const item = selectedSheet();
+  if (!currentUser || !item) return;
+  const input = event?.target;
+  const files = input?.files ? Array.from(input.files) : [];
+  if (input) input.value = '';
+  if (!files.length) return;
+
+  const invalid = files.find((file) => {
+    const type = libraryFileType(file);
+    return type !== 'image' && type !== 'pdf';
+  });
+  if (invalid) {
+    setLibraryStatus('Add page accepts image or PDF files.');
+    return;
+  }
+
+  ensurePdfWorker();
+  setLibraryStatus('Adding page(s)…');
+  try {
+    const existing = getSheetPages(item);
+    const nextPages = existing.slice();
+    for (const file of files) {
+      if (nextPages.length >= LIBRARY_MAX_PAGES) break;
+      const rendered = await mediaPagesFromFile(file, {
+        maxPages: LIBRARY_MAX_PAGES - nextPages.length,
+        maxBytes: LIBRARY_PAGES_CAP_BYTES
+      });
+      for (const page of rendered) {
+        if (nextPages.length >= LIBRARY_MAX_PAGES) break;
+        nextPages.push(page);
+      }
+    }
+    if (nextPages.length === existing.length) {
+      setLibraryStatus('No new pages could be added (limit or read error).');
+      return;
+    }
+    const updated = updateLibraryItem(currentUser.library, item.id, {
+      mediaPages: nextPages,
+      mediaDataUrl: nextPages[0] || null,
+      type: item.type === 'note' || item.type === 'text' ? 'image' : item.type,
+      byteSize: nextPages.reduce((sum, page) => sum + Math.ceil((page.length * 3) / 4), 0)
+    });
+    currentUser.library = updated.library;
+    persistCurrentUser();
+    sheetsPreviewPageIndex = Math.max(0, nextPages.length - 1);
+    setLibraryStatus(
+      `Sheet now has ${nextPages.length} page${nextPages.length === 1 ? '' : 's'}.`
+    );
+    renderSheets();
+  } catch (err) {
+    setLibraryStatus(err?.message || 'Could not add page.');
   }
 }
 
@@ -3224,6 +3874,7 @@ function switchView(viewId) {
     stopPracticeRun();
     exitPracticeFullscreenIfNeeded();
   }
+  if (viewId !== 'sheets') closeSheetFullscreen();
 
   document.querySelectorAll('.view-section').forEach((el) => el.classList.add('hidden'));
   const targetView = document.getElementById(viewId);
@@ -3284,9 +3935,23 @@ document.getElementById('practice-difficulty')?.addEventListener('change', () =>
 });
 
 document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && sheetsFullscreenOpen && !activeDialogId) {
+    event.preventDefault();
+    closeSheetFullscreen();
+    return;
+  }
   if (event.key === 'Escape' && practiceFullscreen && !activeDialogId) {
     event.preventDefault();
     exitPracticeFullscreenIfNeeded();
+    return;
+  }
+  if (
+    sheetsFullscreenOpen &&
+    !activeDialogId &&
+    (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+  ) {
+    event.preventDefault();
+    shiftSheetPreviewPage(event.key === 'ArrowLeft' ? -1 : 1);
     return;
   }
   if (!activeDialogId) return;
@@ -3411,8 +4076,26 @@ Object.assign(window, {
   importLibraryPaste,
   importLibraryFile,
   createLibraryNote,
+  createLibraryFolder,
+  renameLibraryFolder,
+  removeLibraryFolder,
+  setLibraryFolderColor,
+  toggleLibraryFolderColorPicker,
+  toggleLibraryFolderExpanded,
+  saveSelectedSheetFolder,
+  onSheetDragStart,
+  onSheetDragEnd,
+  onFolderDragStart,
+  onFolderDragEnd,
+  onSheetFolderDragOver,
+  onSheetFolderDragLeave,
+  onSheetFolderDrop,
   onSheetsQueryChange,
   selectSheet,
+  openSheetFullscreen,
+  closeSheetFullscreen,
+  shiftSheetPreviewPage,
+  addPagesToSelectedSheet,
   updateLibraryReviewChord,
   removeLibraryReviewChord,
   addLibraryReviewChord,

@@ -9,7 +9,15 @@ import {
   duplicateLibraryItem,
   queryLibraryItems,
   libraryStats,
-  updateLibraryItem
+  updateLibraryItem,
+  addLibraryFolder,
+  deleteLibraryFolder,
+  updateLibraryFolder,
+  reorderLibraryFolders,
+  listLibraryFolders,
+  getSheetPages,
+  normalizeLibraryItem,
+  folderColorHex
 } from '../../src/domain/library.js';
 import { shuffleProgression, buildExerciseSession } from '../../src/domain/exercises.js';
 
@@ -23,6 +31,28 @@ verse line that is lyrics
     assert.equal(result.status, 'ok');
     const symbols = result.candidates.map((c) => c.symbol);
     assert.deepEqual(symbols, ['G', 'C', 'D', 'Em']);
+  });
+
+  it('keeps slash chords, power markers, and uppercase A beside N.C.', () => {
+    const chart = `
+A5  D/F#  G5*  E
+A  D  E7sus4  B7  N.C.
+`;
+    const result = extractChordsFromText(chart);
+    assert.equal(result.status, 'ok');
+    assert.deepEqual(
+      result.candidates.map((c) => c.symbol),
+      ['A5', 'D/F#', 'G5', 'E', 'A', 'D', 'E7sus4', 'B7']
+    );
+  });
+
+  it('reads lead-sheet chords including sus extensions', () => {
+    const chart = `| A Bm D Dsus2 | A Asus2 | Bm D Dsus4 |`;
+    const result = extractChordsFromText(chart);
+    assert.deepEqual(
+      result.candidates.map((c) => c.normalized),
+      ['A', 'Bm', 'D', 'Dsus2', 'A', 'Asus2', 'Bm', 'D', 'Dsus4']
+    );
   });
 });
 
@@ -76,6 +106,71 @@ describe('library', () => {
     assert.equal(stats.total, 3);
     assert.equal(stats.favorites, 1);
     assert.ok(stats.withChords >= 1);
+  });
+
+  it('supports folders and multi-page media', () => {
+    const createdFolder = addLibraryFolder([], { name: 'Worship', color: 'moss' });
+    assert.equal(createdFolder.folder.color, 'moss');
+    assert.equal(folderColorHex('moss'), '#4a6840');
+
+    let library = addLibraryItem([], {
+      title: 'Multi page',
+      type: 'image',
+      mediaPages: ['data:image/jpeg;base64,aaa', 'data:image/jpeg;base64,bbb'],
+      folderId: createdFolder.folder.id
+    }).library;
+
+    const item = normalizeLibraryItem(library[0]);
+    assert.equal(item.folderId, createdFolder.folder.id);
+    assert.deepEqual(getSheetPages(item), [
+      'data:image/jpeg;base64,aaa',
+      'data:image/jpeg;base64,bbb'
+    ]);
+    assert.equal(item.mediaDataUrl, 'data:image/jpeg;base64,aaa');
+
+    const inFolder = queryLibraryItems(library, { folderId: createdFolder.folder.id });
+    assert.equal(inFolder.length, 1);
+
+    const recolored = updateLibraryFolder(createdFolder.folders, createdFolder.folder.id, {
+      color: 'clay'
+    });
+    assert.equal(recolored.folder.color, 'clay');
+
+    const moved = updateLibraryItem(library, item.id, { folderId: null });
+    assert.equal(moved.item.folderId, null);
+
+    const removed = deleteLibraryFolder(recolored.folders, moved.library, createdFolder.folder.id);
+    assert.equal(removed.folders.length, 0);
+    assert.equal(removed.library[0].folderId, null);
+
+    library = updateLibraryItem(removed.library, removed.library[0].id, {
+      mediaPages: [
+        'data:image/jpeg;base64,aaa',
+        'data:image/jpeg;base64,bbb',
+        'data:image/jpeg;base64,ccc'
+      ]
+    }).library;
+    assert.equal(getSheetPages(library[0]).length, 3);
+
+    const legacy = normalizeLibraryItem({
+      id: 'lib_legacy',
+      title: 'Old',
+      mediaDataUrl: 'data:image/png;base64,old'
+    });
+    assert.deepEqual(getSheetPages(legacy), ['data:image/png;base64,old']);
+
+    let folders = addLibraryFolder([], { name: 'Zed' }).folders;
+    folders = addLibraryFolder(folders, { name: 'Alpha' }).folders;
+    folders = addLibraryFolder(folders, { name: 'Middle' }).folders;
+    assert.deepEqual(
+      listLibraryFolders(folders).map((folder) => folder.name),
+      ['Zed', 'Alpha', 'Middle']
+    );
+    folders = reorderLibraryFolders(folders, folders[2].id, folders[0].id);
+    assert.deepEqual(
+      listLibraryFolders(folders).map((folder) => folder.name),
+      ['Middle', 'Zed', 'Alpha']
+    );
   });
 });
 

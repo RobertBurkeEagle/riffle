@@ -15,12 +15,17 @@ export function cleanToken(raw) {
     .replace(/[Δ∆]/g, 'maj')
     .replace(/°/g, 'dim')
     .replace(/ø/g, 'm7b5')
-    .replace(/^[([{"'%]+|[)\]}"',.:;]+$/g, '');
+    .replace(/^[([{"'%]+|[)\]}"'*,.:;]+$/g, '')
+    .replace(/\*+$/g, '');
   token = token.replace(/^([A-GH](?:#|b)?)\+/i, '$1aug');
   token = token.replace(/^([A-GH](?:#|b)?)-/i, '$1m');
   token = token.replace(/^H(?=[#b]|m|maj|min|dim|sus|add|aug|\d)/i, 'B');
   token = token.replace(/mai(?=\d)/i, 'maj');
   return token;
+}
+
+export function isNoChordMarker(token) {
+  return /^N\.?C\.?$/i.test(String(token || '').trim());
 }
 
 export function mergeChordTokens(tokens) {
@@ -53,8 +58,8 @@ function isSimpleLetterChord(token) {
 }
 
 function isLyricChordWord(token) {
-  const lower = String(token || '').toLowerCase();
-  return lower === 'a' || lower === 'am';
+  // Only lowercase a/am look like lyric words; uppercase A/Am are chord labels.
+  return token === 'a' || token === 'am';
 }
 
 export function collapseChordChanges(chords) {
@@ -82,10 +87,7 @@ export function extractChordSymbols(text) {
           .split(/[\s,;|]+/)
           .map(cleanToken)
           .filter(Boolean)
-          .filter((token) => {
-            const upper = token.toUpperCase();
-            return upper !== 'N.C.' && upper !== 'NC';
-          })
+          .filter((token) => !isNoChordMarker(token))
       );
       const parsed = tokens.map((token) => {
         if (!CHORD_TOKEN.test(token)) return '';
@@ -121,6 +123,25 @@ export function extractChordSymbols(text) {
 }
 
 /**
+ * Normalize a list of raw chord labels (e.g. vision JSON) into unique catalog symbols.
+ * @param {string[]} rawSymbols
+ * @returns {string[]}
+ */
+export function normalizeChordList(rawSymbols) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of rawSymbols || []) {
+    const cleaned = cleanToken(raw);
+    if (!cleaned || isNoChordMarker(cleaned) || !CHORD_TOKEN.test(cleaned)) continue;
+    const normalized = normalizeSymbol(cleaned);
+    if (!parseChordSymbol(normalized) || seen.has(normalized)) continue;
+    seen.add(normalized);
+    out.push(normalized);
+  }
+  return out;
+}
+
+/**
  * @param {string} text
  * @returns {{ status: 'ok'|'empty'|'error', candidates: { symbol: string, normalized: string }[], warnings: string[] }}
  */
@@ -149,4 +170,29 @@ export function extractChordsFromText(text) {
       warnings: [err?.message || 'Extraction failed.']
     };
   }
+}
+
+/**
+ * @param {string[]} symbols
+ * @param {string[]} [warnings]
+ */
+export function extractionResultFromSymbols(symbols, warnings = []) {
+  const list = normalizeChordList(symbols);
+  if (!list.length) {
+    return {
+      status: 'empty',
+      candidates: [],
+      warnings: warnings.length
+        ? warnings
+        : ['No chord symbols found. Try a clearer chart or edit manually.']
+    };
+  }
+  return {
+    status: 'ok',
+    candidates: list.map((symbol) => ({
+      symbol,
+      normalized: symbol
+    })),
+    warnings: warnings.slice()
+  };
 }

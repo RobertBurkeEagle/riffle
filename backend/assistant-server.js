@@ -114,6 +114,65 @@ function serveStatic(req, res) {
   res.end(data);
 }
 
+const CHORD_EXTRACT_PROMPT = `Extract printed guitar CHORD SYMBOL LABELS from this sheet/lead sheet image.
+
+INCLUDE only:
+- Text labels on chord diagrams (boxes at top of page)
+- Chord symbols written above the staff / above lyrics
+- Chord names printed under TAB systems (like C, G, Am)
+
+EXCLUDE:
+- Do NOT invent chords by reading tablature fret numbers or standard notation pitches
+- Ignore lyrics, titles, tempo, capo instructions, fingerings, and N.C./NC
+- Ignore parenthetical capo shapes like (D) under A — keep the main non-parenthetical symbol only
+- Trailing markers like G5* mean G5
+- Scan the entire page, including later systems
+
+Return unique chord symbols in first-seen order as a pure JSON array of strings. No markdown, no commentary.`;
+
+function corsHeaders() {
+  return {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type'
+  };
+}
+
+function parseChordJsonArray(reply) {
+  const match = String(reply || '').match(/\[[\s\S]*\]/);
+  if (!match) return [];
+  try {
+    const parsed = JSON.parse(match[0]);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((item) => String(item || '').trim())
+      .filter(Boolean)
+      .slice(0, 64);
+  } catch {
+    return [];
+  }
+}
+
+async function xaiChatCompletion(payload) {
+  const upstream = `${XAI_BASE_URL}/chat/completions`;
+  const upstreamRes = await fetch(upstream, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${XAI_API_KEY}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(payload)
+  });
+  const text = await upstreamRes.text();
+  let data = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = {};
+  }
+  return { upstreamRes, data, text };
+}
+
 async function handleAssistantChat(req, res) {
   if (!XAI_API_KEY) {
     sendJson(res, 503, {
@@ -138,41 +197,22 @@ async function handleAssistantChat(req, res) {
   }
 
   const model = typeof body.model === 'string' && body.model ? body.model : XAI_MODEL;
-  const upstream = `${XAI_BASE_URL}/chat/completions`;
 
   let upstreamRes;
+  let data;
   try {
-    upstreamRes = await fetch(upstream, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${XAI_API_KEY}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        model,
-        messages,
-        temperature: 0.7,
-        // grok-4.3: keep Q&A snappy; ignored/redirected safely on older aliases
-        reasoning_effort: 'none'
-      })
-    });
+    ({ upstreamRes, data } = await xaiChatCompletion({
+      model,
+      messages,
+      temperature: 0.7,
+      // grok-4.3: keep Q&A snappy; ignored/redirected safely on older aliases
+      reasoning_effort: 'none'
+    }));
   } catch (err) {
     sendJson(res, 502, {
       error: 'Could not reach the assistant service.',
       code: 'UPSTREAM_NETWORK',
       detail: err?.message || String(err)
-    });
-    return;
-  }
-
-  const text = await upstreamRes.text();
-  let data;
-  try {
-    data = text ? JSON.parse(text) : {};
-  } catch {
-    sendJson(res, 502, {
-      error: 'Assistant returned an unreadable response.',
-      code: 'UPSTREAM_PARSE'
     });
     return;
   }
@@ -201,16 +241,112 @@ async function handleAssistantChat(req, res) {
   sendJson(res, 200, { reply });
 }
 
+async function handleExtractChords(req, res) {
+  if (!XAI_API_KEY) {
+    sendJson(res, 503, {
+      error: 'Chord vision unavailable — API key not configured.',
+      code: 'NO_API_KEY'
+    });
+    return;
+  }
+
+  let body;
+  try {
+    body = await readJsonBody(req);
+  } catch {
+    sendJson(res, 400, { error: 'Invalid JSON body.', code: 'BAD_JSON' });
+    return;
+  }
+
+  const single = typeof body.imageDataUrl === 'string' ? body.imageDataUrl.trim() : '';
+  const many = Array.isArray(body.imageDataUrls)
+    ? body.imageDataUrls.map((u) => String(u || '').trim()).filter(Boolean)
+    : [];
+  const images = many.length ? many.slice(0, 3) : single ? [single] : [];
+  if (
+    !images.length ||
+    images.some((url) => !/^data:image\/(png|jpe?g|webp);base64,/i.test(url))
+  ) {
+    sendJson(res, 400, {
+      error: 'imageDataUrl or imageDataUrls (png/jpeg/webp data URLs) required.',
+      code: 'BAD_IMAGE'
+    });
+    return;
+  }
+  // Keep payload bounded (~4MB base64 ≈ 3MB binary per image).
+  if (images.some((url) => url.length > 5_500_000)) {
+    sendJson(res, 413, { error: 'Image too large for chord vision.', code: 'IMAGE_TOO_LARGE' });
+    return;
+  }
+
+  const model = typeof body.model === 'string' && body.model ? body.model : XAI_MODEL;
+  const prompt =
+    images.length > 1
+      ? `${CHORD_EXTRACT_PROMPT}\n\nYou are given ${images.length} images of the same sheet (full page and close-up crops). Merge all printed chord labels across them.`
+      : CHORD_EXTRACT_PROMPT;
+
+  let upstreamRes;
+  let data;
+  try {
+    ({ upstreamRes, data } = await xaiChatCompletion({
+      model,
+      temperature: 0,
+      reasoning_effort: 'none',
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: prompt },
+            ...images.map((url) => ({ type: 'image_url', image_url: { url } }))
+          ]
+        }
+      ]
+    }));
+  } catch (err) {
+    sendJson(res, 502, {
+      error: 'Could not reach the chord vision service.',
+      code: 'UPSTREAM_NETWORK',
+      detail: err?.message || String(err)
+    });
+    return;
+  }
+
+  if (!upstreamRes.ok) {
+    const msg =
+      data?.error?.message ||
+      data?.error ||
+      `Chord vision failed (${upstreamRes.status}).`;
+    sendJson(res, upstreamRes.status === 401 ? 401 : 502, {
+      error: typeof msg === 'string' ? msg : 'Chord vision failed.',
+      code: upstreamRes.status === 401 ? 'UNAUTHORIZED' : 'UPSTREAM_ERROR'
+    });
+    return;
+  }
+
+  const reply = data?.choices?.[0]?.message?.content;
+  if (!reply || typeof reply !== 'string') {
+    sendJson(res, 502, {
+      error: 'Chord vision returned an empty reply.',
+      code: 'EMPTY_REPLY'
+    });
+    return;
+  }
+
+  sendJson(res, 200, {
+    chords: parseChordJsonArray(reply),
+    raw: reply
+  });
+}
+
 const server = http.createServer(async (req, res) => {
   const method = req.method || 'GET';
   const path = (req.url || '/').split('?')[0];
 
-  if (method === 'OPTIONS' && path === '/api/assistant/chat') {
-    res.writeHead(204, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type'
-    });
+  if (
+    method === 'OPTIONS' &&
+    (path === '/api/assistant/chat' || path === '/api/assistant/extract-chords')
+  ) {
+    res.writeHead(204, corsHeaders());
     res.end();
     return;
   }
@@ -221,6 +357,19 @@ const server = http.createServer(async (req, res) => {
     } catch (err) {
       sendJson(res, 500, {
         error: 'Unexpected assistant error.',
+        code: 'SERVER_ERROR',
+        detail: err?.message || String(err)
+      });
+    }
+    return;
+  }
+
+  if (method === 'POST' && path === '/api/assistant/extract-chords') {
+    try {
+      await handleExtractChords(req, res);
+    } catch (err) {
+      sendJson(res, 500, {
+        error: 'Unexpected chord vision error.',
         code: 'SERVER_ERROR',
         detail: err?.message || String(err)
       });

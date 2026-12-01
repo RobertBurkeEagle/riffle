@@ -1,11 +1,17 @@
 /**
- * Image/PDF → text via Tesseract / pdf.js, then chord extraction.
+ * Image/PDF → text via vision / Tesseract / pdf.js, then chord extraction.
  * Ported from backend/chords.js for the main app module graph.
  */
 
-import { extractChordsFromText, extractChordSymbols } from './extract-text.js';
+import {
+  extractChordsFromText,
+  extractChordSymbols,
+  extractionResultFromSymbols,
+  normalizeChordList
+} from './extract-text.js';
 
 let ocrWorkerPromise = null;
+const VISION_MIN_WIDTH = 1400;
 
 function pdfjs() {
   return typeof window !== 'undefined' ? window.pdfjsLib : null;
@@ -61,20 +67,29 @@ function loadImageElement(source) {
   });
 }
 
-export function canvasForOcr(source) {
+function drawSourceToCanvas(source, targetWidth) {
   return loadImageElement(source).then((img) => {
-    const width = img.width;
-    const height = img.height;
+    const width = img.width || 1;
+    const height = img.height || 1;
     let scale = 1;
-    if (width < 1600) scale = Math.min(3, 1600 / Math.max(width, 1));
-    if (width > 2200) scale = 2200 / width;
+    if (targetWidth && width < targetWidth) scale = targetWidth / width;
+    if (width > 2400) scale = Math.min(scale, 2400 / width);
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(width * scale));
     canvas.height = Math.max(1, Math.round(height * scale));
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  });
+}
+
+export function canvasForOcr(source) {
+  return drawSourceToCanvas(source, 2000).then((canvas) => {
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
     const data = image.data;
     const rowDark = [];
@@ -110,6 +125,111 @@ export function canvasForOcr(source) {
     ctx.putImageData(image, 0, 0);
     return canvas;
   });
+}
+
+function canvasToVisionDataUrl(canvas) {
+  // JPEG keeps payloads smaller and avoids occasional upstream token errors on PNG.
+  return canvasToJpegDataUrl(canvas, 0.9);
+}
+
+/**
+ * Upscale low-res sheet scans for vision chord extraction.
+ * @param {Blob|File|HTMLCanvasElement|string} source
+ * @returns {Promise<string>}
+ */
+export function canvasDataUrlForVision(source) {
+  return drawSourceToCanvas(source, VISION_MIN_WIDTH).then(canvasToVisionDataUrl);
+}
+
+/**
+ * Full page + lower crop helps catch late-page labels on multi-system sheets.
+ * @param {Blob|File|HTMLCanvasElement|string} source
+ * @returns {Promise<string[]>}
+ */
+export function visionDataUrlsFromSource(source) {
+  return drawSourceToCanvas(source, VISION_MIN_WIDTH).then((canvas) => {
+    const urls = [canvasToVisionDataUrl(canvas)];
+    if (canvas.height > canvas.width * 0.85) {
+      const y0 = Math.floor(canvas.height * 0.42);
+      const crop = document.createElement('canvas');
+      crop.width = canvas.width;
+      crop.height = Math.max(1, canvas.height - y0);
+      const ctx = crop.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, crop.width, crop.height);
+      ctx.drawImage(
+        canvas,
+        0,
+        y0,
+        canvas.width,
+        crop.height,
+        0,
+        0,
+        crop.width,
+        crop.height
+      );
+      urls.push(canvasToVisionDataUrl(crop));
+    }
+    return urls;
+  });
+}
+
+/**
+ * @param {string|string[]} imageDataUrlOrUrls
+ * @param {{ retries?: number }} [opts]
+ * @returns {Promise<string[]>}
+ */
+export async function extractChordsViaVision(imageDataUrlOrUrls, opts = {}) {
+  const urls = Array.isArray(imageDataUrlOrUrls)
+    ? imageDataUrlOrUrls.filter(Boolean)
+    : [imageDataUrlOrUrls].filter(Boolean);
+  const retries = Math.max(1, Number(opts.retries) || 3);
+  let lastErr = null;
+
+  for (let attempt = 0; attempt < retries; attempt++) {
+    let res;
+    try {
+      res = await fetch('/api/assistant/extract-chords', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          urls.length > 1 ? { imageDataUrls: urls } : { imageDataUrl: urls[0] }
+        )
+      });
+    } catch {
+      lastErr = new Error('Could not reach chord vision. Is the Riffle server running?');
+      lastErr.code = 'NETWORK';
+      await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+      continue;
+    }
+
+    const raw = await res.text();
+    let data = {};
+    try {
+      data = raw ? JSON.parse(raw) : {};
+    } catch {
+      data = {};
+    }
+
+    if (!res.ok) {
+      const looksLikeHtml = /^\s*</.test(raw || '');
+      const message = looksLikeHtml
+        ? 'Chord vision API not found. Restart with npm start.'
+        : data?.error || 'Chord vision failed.';
+      lastErr = new Error(typeof message === 'string' ? message : 'Chord vision failed.');
+      lastErr.code = data?.code || `HTTP_${res.status}`;
+      // Retry transient upstream failures.
+      if (res.status >= 500 || /internal error/i.test(String(message))) {
+        await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
+        continue;
+      }
+      throw lastErr;
+    }
+
+    return normalizeChordList(Array.isArray(data.chords) ? data.chords : []);
+  }
+
+  throw lastErr || new Error('Chord vision failed.');
 }
 
 function recognizeCanvas(worker, canvas, mode) {
@@ -168,7 +288,7 @@ function linesFromPdfContent(content) {
     .join('\n');
 }
 
-export function textFromPdf(file) {
+export function embeddedTextFromPdf(file) {
   ensurePdfWorker();
   const lib = pdfjs();
   if (!lib) return Promise.reject(new Error('Chord reader failed to load (pdf.js).'));
@@ -187,44 +307,107 @@ export function textFromPdf(file) {
           })
         );
       }
-      return readPage(1).then((text) => {
-        if (extractChordSymbols(text).length >= 2) return text;
-        return pdf
-          .getPage(1)
-          .then((page) => {
-            const viewport = page.getViewport({ scale: 2 });
-            const canvas = document.createElement('canvas');
-            canvas.width = viewport.width;
-            canvas.height = viewport.height;
-            const ctx = canvas.getContext('2d', { willReadFrequently: true });
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-            return page.render({ canvasContext: ctx, viewport }).promise.then(() =>
-              recognizeImage(canvas)
-            );
-          })
-          .then((ocrText) =>
-            extractChordSymbols(ocrText).length > extractChordSymbols(text).length ? ocrText : text
-          );
-      });
+      return readPage(1);
     });
+}
+
+export function textFromPdf(file) {
+  return embeddedTextFromPdf(file).then((text) => {
+    if (extractChordSymbols(text).length >= 2) return text;
+    return pdfFirstPageCanvas(file)
+      .then((canvas) => (canvas ? recognizeImage(canvas) : ''))
+      .then((ocrText) =>
+        extractChordSymbols(ocrText).length > extractChordSymbols(text).length ? ocrText : text
+      );
+  });
+}
+
+async function visionChordsFromSource(source) {
+  try {
+    const urls = await visionDataUrlsFromSource(source);
+    // Separate calls merge more reliably than one multi-image prompt
+    // (late-page labels like B7 were getting dropped).
+    const batches = await Promise.all(
+      urls.map((url) => extractChordsViaVision(url).catch(() => []))
+    );
+    return normalizeChordList(batches.flat());
+  } catch {
+    return [];
+  }
+}
+
+async function pdfFirstPageCanvas(file) {
+  ensurePdfWorker();
+  const lib = pdfjs();
+  if (!lib) return null;
+  const buffer = await file.arrayBuffer();
+  const pdf = await lib.getDocument({ data: new Uint8Array(buffer) }).promise;
+  const page = await pdf.getPage(1);
+  const viewport = page.getViewport({ scale: 2.2 });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(viewport.width));
+  canvas.height = Math.max(1, Math.round(viewport.height));
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: ctx, viewport }).promise;
+  return canvas;
 }
 
 /**
  * @param {File} file
- * @returns {Promise<{ text: string, result: ReturnType<typeof extractChordsFromText> }>}
+ * @returns {Promise<{ text: string, result: ReturnType<typeof extractChordsFromText>, source?: string }>}
  */
 export async function detectChordsFromFile(file) {
   const type = libraryFileType(file);
-  let text = '';
   if (type === 'text') {
-    text = await file.text();
-  } else if (type === 'pdf') {
-    text = await textFromPdf(file);
-  } else {
-    text = await recognizeImage(file);
+    const text = await file.text();
+    return { text, result: extractChordsFromText(text), source: 'text' };
   }
-  return { text, result: extractChordsFromText(text) };
+
+  // Prefer vision for scans — Tesseract alone fails on dense low-res sheet music.
+  if (type === 'image') {
+    const visionChords = await visionChordsFromSource(file);
+    if (visionChords.length) {
+      return {
+        text: visionChords.join(' '),
+        result: extractionResultFromSymbols(visionChords),
+        source: 'vision'
+      };
+    }
+    const text = await recognizeImage(file);
+    return { text, result: extractChordsFromText(text), source: 'ocr' };
+  }
+
+  // PDF: embedded text → vision on page 1 → OCR.
+  const embeddedText = await embeddedTextFromPdf(file).catch(() => '');
+  const embeddedResult = extractChordsFromText(embeddedText);
+  if (embeddedResult.status === 'ok' && embeddedResult.candidates.length >= 2) {
+    return { text: embeddedText, result: embeddedResult, source: 'pdf-text' };
+  }
+
+  const pageCanvas = await pdfFirstPageCanvas(file).catch(() => null);
+  if (pageCanvas) {
+    const visionChords = await visionChordsFromSource(pageCanvas);
+    if (visionChords.length) {
+      return {
+        text: visionChords.join(' '),
+        result: extractionResultFromSymbols(visionChords),
+        source: 'vision'
+      };
+    }
+    const ocrText = await recognizeImage(pageCanvas).catch(() => '');
+    const ocrResult = extractChordsFromText(ocrText);
+    if (ocrResult.candidates.length > embeddedResult.candidates.length) {
+      return { text: ocrText, result: ocrResult, source: 'ocr' };
+    }
+  }
+
+  return {
+    text: embeddedText || '',
+    result: embeddedResult,
+    source: 'pdf-text'
+  };
 }
 
 /**
@@ -240,4 +423,99 @@ export function readFileAsDataUrl(file, cap) {
     reader.onerror = () => reject(new Error('Could not read file.'));
     reader.readAsDataURL(file);
   });
+}
+
+/**
+ * @param {HTMLCanvasElement} canvas
+ * @param {number} [quality]
+ */
+function canvasToJpegDataUrl(canvas, quality = 0.72) {
+  try {
+    return canvas.toDataURL('image/jpeg', quality);
+  } catch {
+    return canvas.toDataURL('image/png');
+  }
+}
+
+/**
+ * Render PDF pages to JPEG data URLs for in-app preview / fullscreen.
+ * @param {File} file
+ * @param {{ maxPages?: number, maxBytes?: number, scale?: number }} [opts]
+ * @returns {Promise<string[]>}
+ */
+export async function renderPdfPagesAsDataUrls(file, opts = {}) {
+  ensurePdfWorker();
+  const lib = pdfjs();
+  if (!lib) throw new Error('Chord reader failed to load (pdf.js).');
+  const maxPages = Math.max(1, Number(opts.maxPages) || 12);
+  const maxBytes = Number(opts.maxBytes) || Math.floor(4 * 1024 * 1024);
+  const scale = Number(opts.scale) || 1.35;
+  const buffer = await file.arrayBuffer();
+  const pdf = await lib.getDocument({ data: new Uint8Array(buffer) }).promise;
+  const pageCount = Math.min(pdf.numPages, maxPages);
+  const pages = [];
+  let totalBytes = 0;
+
+  for (let index = 1; index <= pageCount; index++) {
+    const page = await pdf.getPage(index);
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(viewport.width));
+    canvas.height = Math.max(1, Math.round(viewport.height));
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    let quality = 0.72;
+    let dataUrl = canvasToJpegDataUrl(canvas, quality);
+    let bytes = Math.ceil(((dataUrl.split(',')[1] || '').length * 3) / 4);
+    while (bytes > 650_000 && quality > 0.4) {
+      quality -= 0.1;
+      dataUrl = canvasToJpegDataUrl(canvas, quality);
+      bytes = Math.ceil(((dataUrl.split(',')[1] || '').length * 3) / 4);
+    }
+    if (totalBytes + bytes > maxBytes) break;
+    pages.push(dataUrl);
+    totalBytes += bytes;
+  }
+  return pages;
+}
+
+/**
+ * @param {File} file
+ * @param {number} [cap]
+ */
+export async function readImageAsPreviewDataUrl(file, cap = Math.floor(1.5 * 1024 * 1024)) {
+  if (!file) return null;
+  if (file.size <= cap) {
+    return readFileAsDataUrl(file, cap);
+  }
+  const img = await loadImageElement(file);
+  const maxEdge = 1600;
+  const scale = Math.min(1, maxEdge / Math.max(img.width, img.height, 1));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(img.width * scale));
+  canvas.height = Math.max(1, Math.round(img.height * scale));
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvasToJpegDataUrl(canvas, 0.75);
+}
+
+/**
+ * Build preview page data URLs for an imported library file.
+ * @param {File} file
+ * @param {{ maxPages?: number, maxBytes?: number }} [opts]
+ */
+export async function mediaPagesFromFile(file, opts = {}) {
+  const type = libraryFileType(file);
+  if (type === 'pdf') {
+    return renderPdfPagesAsDataUrls(file, opts);
+  }
+  if (type === 'image') {
+    const url = await readImageAsPreviewDataUrl(file);
+    return url ? [url] : [];
+  }
+  return [];
 }
