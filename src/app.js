@@ -396,7 +396,7 @@ function renderRoadmap() {
               <div class="flex items-center justify-between mb-4">
                 <h3 class="font-serif text-xl font-medium tracking-tightest ${
                   phase.status === 'in-progress' || phase.status === 'available'
-                    ? 'text-white'
+                    ? 'text-app-text'
                     : 'text-app-muted'
                 }">${phase.title}</h3>
                 ${badge}
@@ -473,7 +473,7 @@ function renderLessonCue(cue) {
   if (cue.kind === 'capo') {
     el.innerHTML = `
       <p class="text-xs text-app-muted uppercase tracking-wider">${cue.patternLabel}</p>
-      <p class="font-serif text-3xl font-semibold tracking-tightest text-white">${cue.display}</p>
+      <p class="font-serif text-3xl font-semibold tracking-tightest text-app-text">${cue.display}</p>
       <p class="text-sm text-app-muted">Shape <span class="text-app-text font-medium">${cue.shapeChord}</span> at capo ${cue.capoFret} sounds as <span class="text-app-accent font-medium">${cue.soundingChord}</span></p>
     `;
     return;
@@ -485,7 +485,7 @@ function renderLessonCue(cue) {
       ${beats
         .map(
           (b, i) => `
-        <span data-beat-index="${i}" class="lesson-beat-cell min-w-[2.5rem] px-3 py-2 rounded-md border border-app-border bg-[#1A1A1A] font-serif text-xl font-semibold">${b}</span>
+        <span data-beat-index="${i}" class="lesson-beat-cell min-w-[2.5rem] px-3 py-2 rounded-md border border-app-border bg-app-card text-app-text font-serif text-xl font-semibold">${b}</span>
       `
         )
         .join('')}
@@ -502,10 +502,10 @@ function highlightLessonBeat() {
   cells.forEach((cell, i) => {
     if (i === lessonBeat % cells.length) {
       cell.classList.add('border-app-accent', 'text-app-accent');
-      cell.classList.remove('border-app-border');
+      cell.classList.remove('border-app-border', 'text-app-text');
     } else {
       cell.classList.remove('border-app-accent', 'text-app-accent');
-      cell.classList.add('border-app-border');
+      cell.classList.add('border-app-border', 'text-app-text');
     }
   });
   document.getElementById('lesson-beat-indicator').textContent = `Beat ${(lessonBeat % cells.length) + 1}`;
@@ -560,7 +560,7 @@ function renderLessonPlayer() {
       const done = lesson.stepsDone.includes(i);
       const current = i === lessonStepIndex;
       return `
-      <li class="flex items-start gap-2 text-sm px-2 py-1.5 rounded ${current ? 'bg-[#1A1A1A] border border-app-border' : ''}">
+      <li class="flex items-start gap-2 text-sm px-2 py-1.5 rounded ${current ? 'bg-[#DDE8E4] border border-app-accent' : ''}">
         <span class="text-app-accent font-medium w-5">${done ? '✓' : i + 1}</span>
         <span class="${done ? 'text-app-muted line-through' : current ? 'text-app-text' : 'text-app-muted'}">${step}</span>
       </li>
@@ -728,7 +728,7 @@ function refreshPracticeSession() {
         <div class="flex items-center gap-4">
           <div class="text-center">
             <div class="text-4xl sm:text-5xl font-bold font-serif mb-2 ${
-              i === 0 ? 'text-white' : 'text-app-muted'
+              i === 0 ? 'text-app-accent' : 'text-app-muted'
             }">${chord}</div>
             <div class="text-xs text-app-muted">4 beats</div>
           </div>
@@ -1130,7 +1130,7 @@ function renderLibrary() {
     .map((item) => {
       const name = (item.name || item.title || item).toString().replace(/'/g, "\\'");
       return `
-      <li class="p-4 hover:bg-[#1A1A1A] cursor-pointer flex items-center justify-between transition-colors" onclick="document.getElementById('library-detail-title').textContent='${name}'">
+      <li class="p-4 hover:bg-app-field cursor-pointer flex items-center justify-between transition-colors" onclick="document.getElementById('library-detail-title').textContent='${name}'">
         <div class="flex items-center">
           <i data-lucide="file-text" class="w-5 h-5 text-app-muted mr-3"></i>
           <span class="font-medium text-sm">${item.name || item.title || item}</span>

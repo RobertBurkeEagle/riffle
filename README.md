@@ -34,6 +34,8 @@ Then open http://localhost:5173/riffle_web_app.html
 npm test
 ```
 
+`npm test` runs the unit suite and a browser contrast check (`tests/e2e/hearth-contrast.test.js`). The browser check uses Playwright Chromium when it is installed, otherwise Chrome (`CHROME_PATH` or the system binary).
+
 Local profiles use `localStorage` keys `riffle.accounts.v1` / `riffle.session.v1`
 (see `specs/001-core-learning-loop/contracts/profile-store.md`). Legacy keys migrate automatically.
 
