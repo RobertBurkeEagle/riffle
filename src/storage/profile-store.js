@@ -80,14 +80,19 @@ export function createProfileStore(storage = defaultStorage()) {
       isGuest: !!isGuest,
       skillLevel: null,
       genres: [],
+      knownSongs: [],
+      learningFocus: 'balanced',
       skillCheckDone: false,
       preferences: {
         continuousAiAdaptation: true,
-        cloudSync: false
+        cloudSync: false,
+        assistantEnabled: true
       },
       practiceHistory: [],
       learningPrompt: '',
       roadmap: null,
+      roadmaps: [],
+      activeRoadmapId: null,
       chordBank: [],
       library: [],
       dayCount: 1,
@@ -114,6 +119,35 @@ export function createProfileStore(storage = defaultStorage()) {
     }
   }
 
+  function normalizeProfile(profile) {
+    if (!profile) return profile;
+    if (!Array.isArray(profile.roadmaps)) profile.roadmaps = [];
+    if (!Array.isArray(profile.knownSongs)) profile.knownSongs = profile.knownSongs ? [profile.knownSongs].flat() : [];
+    if (!profile.learningFocus) profile.learningFocus = 'balanced';
+    if (profile.roadmap && profile.roadmaps.length === 0) {
+      const legacy = { ...profile.roadmap };
+      if (!legacy.id) {
+        legacy.id = 'rm_' + Math.random().toString(36).slice(2, 10);
+      }
+      profile.roadmaps.push(legacy);
+      profile.activeRoadmapId = legacy.id;
+    }
+    if (
+      profile.activeRoadmapId &&
+      !profile.roadmaps.some((r) => r.id === profile.activeRoadmapId)
+    ) {
+      profile.activeRoadmapId = profile.roadmaps[0]?.id || null;
+    }
+    if (!profile.activeRoadmapId && profile.roadmaps[0]) {
+      profile.activeRoadmapId = profile.roadmaps[0].id;
+    }
+    profile.roadmap =
+      profile.roadmaps.find((r) => r.id === profile.activeRoadmapId) ||
+      profile.roadmaps[0] ||
+      null;
+    return profile;
+  }
+
   function toPublic(profile) {
     if (!profile) return null;
     const { passwordHash, ...rest } = profile;
@@ -128,16 +162,18 @@ export function createProfileStore(storage = defaultStorage()) {
 
     listProfiles() {
       const accounts = loadAccounts();
-      return Object.values(accounts).map(toPublic);
+      return Object.values(accounts).map((p) => toPublic(normalizeProfile(p)));
     },
 
     getProfile(id) {
       const accounts = loadAccounts();
-      return accounts[id] || null;
+      const profile = accounts[id] || null;
+      return profile ? normalizeProfile(profile) : null;
     },
 
     upsertProfile(profile) {
       validateProfile(profile);
+      normalizeProfile(profile);
       const accounts = loadAccounts();
       const existing = accounts[profile.id] || {};
       const merged = {
@@ -146,8 +182,11 @@ export function createProfileStore(storage = defaultStorage()) {
         preferences: { ...existing.preferences, ...profile.preferences },
         chordBank: profile.chordBank ?? existing.chordBank ?? [],
         library: profile.library ?? existing.library ?? [],
+        knownSongs: profile.knownSongs ?? existing.knownSongs ?? [],
+        roadmaps: profile.roadmaps ?? existing.roadmaps ?? [],
         updatedAt: new Date().toISOString()
       };
+      normalizeProfile(merged);
       accounts[merged.id] = merged;
       saveAccounts(accounts);
       return merged;
@@ -182,7 +221,7 @@ export function createProfileStore(storage = defaultStorage()) {
         err.code = 'AUTH_FAILED';
         throw err;
       }
-      return match;
+      return normalizeProfile(match);
     },
 
     async signup({ displayName, email, password }) {

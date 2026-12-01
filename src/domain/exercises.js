@@ -4,6 +4,7 @@ import { clampTranspose, transposeProgression } from './transpose.js';
 /** @typedef {'chord' | 'strum'} ExerciseMode */
 /** @typedef {'beginner' | 'intermediate' | 'advanced'} SkillLevel */
 
+/** Fallback content by lesson type (when no lesson-id drill exists). */
 export const LESSON_CONTENT = {
   travis: {
     steps: [
@@ -47,6 +48,206 @@ export const LESSON_CONTENT = {
   }
 };
 
+/**
+ * Per-lesson drills keyed by roadmap lesson id so lessons in a phase differ.
+ * stepCues optional: one cue object per step index.
+ */
+export const LESSON_DRILLS = {
+  p1l1: {
+    type: 'chords',
+    label: 'Core shape review',
+    defaultBpm: 70,
+    steps: [
+      'Review each chord shape slowly.',
+      'Name the fretting fingers out loud for each shape.',
+      'Strum each shape once and listen for muted notes.',
+      'Cycle G → C → D → Em at a calm tempo.'
+    ],
+    stepCues: [
+      { kind: 'shape-review', patternLabel: 'Shape review', beats: ['G', 'C', 'D', 'Em'] },
+      { kind: 'shape-review', patternLabel: 'Finger check', beats: ['G', 'C', 'D', 'Em'] },
+      { kind: 'chord-practice', patternLabel: 'One clean strum each', beats: ['G', 'C', 'D', 'Em'] },
+      { kind: 'chord-practice', patternLabel: 'Full cycle · 4 beats', beats: ['G', 'C', 'D', 'Em'] }
+    ]
+  },
+  p1l2: {
+    type: 'chords',
+    label: 'Two-chord transitions',
+    defaultBpm: 72,
+    steps: [
+      'Plant G, then lift cleanly into C.',
+      'Switch every four bars without rushing the change.',
+      'Mute between shapes so releases stay quiet.',
+      'Loop G ↔ C until the change lands on beat 1.'
+    ],
+    stepCues: [
+      { kind: 'chord-practice', patternLabel: 'G then C', beats: ['G', 'C'] },
+      { kind: 'chord-practice', patternLabel: 'Four bars each', beats: ['G', 'C'] },
+      { kind: 'chord-practice', patternLabel: 'Clean releases', beats: ['G', 'C'] },
+      { kind: 'chord-practice', patternLabel: 'G ↔ C loop', beats: ['G', 'C'] }
+    ]
+  },
+  p1l3: {
+    type: 'chords',
+    label: 'Metronome switches',
+    defaultBpm: 68,
+    steps: [
+      'Lock both shapes to a slow click.',
+      'Change chords only on beat 1 of each bar group.',
+      'Keep fretting hand quiet between switches.',
+      'Nudge tempo up once three clean loops stick.'
+    ],
+    stepCues: [
+      { kind: 'chord-practice', patternLabel: 'Slow click · G–C–D–Em', beats: ['G', 'C', 'D', 'Em'] },
+      { kind: 'chord-practice', patternLabel: 'Change on beat 1', beats: ['G', 'C'] },
+      { kind: 'chord-practice', patternLabel: 'Quiet fretting hand', beats: ['G', 'C', 'D', 'Em'] },
+      { kind: 'chord-practice', patternLabel: 'Tempo climb', beats: ['G', 'C', 'D', 'Em'] }
+    ]
+  },
+  p2l1: {
+    type: 'strum',
+    label: 'Downbeat drive',
+    defaultBpm: 80,
+    steps: [
+      'Count 1 & 2 & 3 & 4 & out loud.',
+      'Play downstrokes on the beat only.',
+      'Keep the wrist loose; arm stays quiet.',
+      'Hold the pattern for eight bars straight.'
+    ],
+    stepCues: [
+      { kind: 'strum', patternLabel: 'Count the grid', beats: ['1', '&', '2', '&', '3', '&', '4', '&'] },
+      { kind: 'strum', patternLabel: 'Downstrokes on the beat', beats: ['D', '-', 'D', '-', 'D', '-', 'D', '-'], pattern: 'D - D - D - D -' },
+      { kind: 'strum', patternLabel: 'Loose wrist downs', beats: ['D', '-', 'D', '-', 'D', '-', 'D', '-'], pattern: 'D - D - D - D -' },
+      { kind: 'strum', patternLabel: 'Eight-bar hold', beats: ['D', '-', 'D', '-', 'D', '-', 'D', '-'], pattern: 'D - D - D - D -' }
+    ]
+  },
+  p2l2: {
+    type: 'strum',
+    label: 'Syncopated upstrokes',
+    defaultBpm: 88,
+    steps: [
+      'Keep downs on the beat as your anchor.',
+      'Add upstrokes on the &s only.',
+      'Whisper the &s while you play.',
+      'Lock D D U U D U to the metronome.'
+    ],
+    stepCues: [
+      { kind: 'strum', patternLabel: 'Downs only', beats: ['D', 'D', 'D', 'D'], pattern: 'D D D D' },
+      { kind: 'strum', patternLabel: 'Add upstrokes', beats: ['D', 'D', 'U', 'U', 'D', 'U'], pattern: 'D D U U D U' },
+      { kind: 'strum', patternLabel: 'Say the &s', beats: ['D', 'D', 'U', 'U', 'D', 'U'], pattern: 'D D U U D U' },
+      { kind: 'strum', patternLabel: 'Full folk groove', beats: ['D', 'D', 'U', 'U', 'D', 'U'], pattern: 'D D U U D U' }
+    ]
+  },
+  p3l1: {
+    type: 'percussive',
+    label: 'Muted hits',
+    defaultBpm: 80,
+    steps: [
+      'Mute the strings with your fretting hand.',
+      'Strike muted strings on beats 2 and 4.',
+      'Combine a downstroke with a palm slap.',
+      'Keep the pulse steady for eight bars.'
+    ]
+  },
+  p3l2: {
+    type: 'percussive',
+    label: 'Groove over chords',
+    defaultBpm: 84,
+    steps: [
+      'Choose a two-chord loop under the groove.',
+      'Play a clean down on 1 and 3.',
+      'Add muted hits on 2 and 4.',
+      'Alternate chord bars without losing the slap.'
+    ],
+    stepCues: [
+      { kind: 'chord-practice', patternLabel: 'Two-chord bed', beats: ['G', 'Em'] },
+      { kind: 'beats', patternLabel: 'Downs on 1 & 3', beats: ['↓', '-', '↓', '-'] },
+      { kind: 'beats', patternLabel: 'Mute on 2 & 4', beats: ['↓', 'X', '↓', 'X'] },
+      { kind: 'beats', patternLabel: 'Groove + changes', beats: ['↓', 'X', '↓', 'X'] }
+    ]
+  },
+  p4l1: {
+    type: 'capo',
+    label: 'Capo placement',
+    defaultBpm: 70,
+    steps: [
+      'Place the capo behind a fret without buzzing.',
+      'Check each open string rings clean.',
+      'Play a G shape and listen for dead notes.',
+      'Move the capo and re-check intonation.'
+    ]
+  },
+  p4l2: {
+    type: 'capo',
+    label: 'Shape-to-key map',
+    defaultBpm: 72,
+    steps: [
+      'Play an open G shape with capo on 2 (sounds as A).',
+      'Say the sounding key out loud before each take.',
+      'Rewrite one chart line using the capo key.',
+      'Move the capo and rename the same shapes.'
+    ]
+  },
+  p5l1: {
+    type: 'chords',
+    label: 'Song application',
+    defaultBpm: 78,
+    steps: [
+      'Map the song’s main progression slowly.',
+      'Play two sections back-to-back.',
+      'Mark the tricky change and isolate it.',
+      'Run a full pass without stopping.'
+    ],
+    stepCues: [
+      { kind: 'shape-review', patternLabel: 'Song shapes', beats: ['G', 'C', 'D', 'Em'] },
+      { kind: 'chord-practice', patternLabel: 'Two sections', beats: ['G', 'C', 'D', 'Em'] },
+      { kind: 'chord-practice', patternLabel: 'Isolate the change', beats: ['C', 'D'] },
+      { kind: 'chord-practice', patternLabel: 'Full pass', beats: ['G', 'C', 'D', 'Em'] }
+    ]
+  },
+  p5l2: {
+    type: 'strum',
+    label: 'Song polish',
+    defaultBpm: 90,
+    steps: [
+      'Pick the strum that fits the song feel.',
+      'Play one verse without stopping.',
+      'Connect verse into chorus cleanly.',
+      'Full run-through: start to finish.'
+    ],
+    stepCues: [
+      { kind: 'strum', patternLabel: 'Song groove', beats: ['D', 'D', 'U', 'U', 'D', 'U'], pattern: 'D D U U D U' },
+      { kind: 'strum', patternLabel: 'Verse hold', beats: ['D', 'D', 'U', 'U', 'D', 'U'], pattern: 'D D U U D U' },
+      { kind: 'strum', patternLabel: 'Verse → chorus', beats: ['D', 'D', 'U', 'U', 'D', 'U'], pattern: 'D D U U D U' },
+      { kind: 'strum', patternLabel: 'Full run', beats: ['D', 'D', 'U', 'U', 'D', 'U'], pattern: 'D D U U D U' }
+    ]
+  }
+};
+
+/** Travis variants share type but differ by lesson id. */
+LESSON_DRILLS.p2l1_travis = {
+  type: 'travis',
+  label: 'Travis pattern A',
+  defaultBpm: 72,
+  steps: [
+    'Plant your thumb on the bass strings (E–A–D).',
+    'Alternate bass notes while keeping the pulse even.',
+    'Add index pinches on the treble strings.',
+    'Loop the A pattern for one minute.'
+  ]
+};
+LESSON_DRILLS.p2l2_travis = {
+  type: 'travis',
+  label: 'Travis pattern B',
+  defaultBpm: 76,
+  steps: [
+    'Keep the thumb pattern from A steady.',
+    'Add middle-finger pinches on the &s.',
+    'Whisper T P T P while you play.',
+    'Raise tempo only after four clean loops.'
+  ]
+};
+
 const CHORD_PRESETS = {
   easy: {
     beginner: ['G', 'Em'],
@@ -82,9 +283,25 @@ export function defaultDifficultyForSkill(skill) {
 }
 
 /**
- * @param {{ mode: ExerciseMode, difficulty: Difficulty, skillLevel?: SkillLevel | null, transpose?: number }} opts
+ * @param {{
+ *   mode: ExerciseMode,
+ *   difficulty: Difficulty,
+ *   skillLevel?: SkillLevel | null,
+ *   transpose?: number,
+ *   chordProgression?: string[],
+ *   bpm?: number,
+ *   label?: string
+ * }} opts
  */
-export function buildExerciseSession({ mode, difficulty, skillLevel = 'beginner', transpose = 0 }) {
+export function buildExerciseSession({
+  mode,
+  difficulty,
+  skillLevel = 'beginner',
+  transpose = 0,
+  chordProgression: chordOverride,
+  bpm: bpmOverride,
+  label: labelOverride
+} = {}) {
   const skill = skillLevel || 'beginner';
   const { value: transposeOffset, clamped } = clampTranspose(transpose);
 
@@ -96,25 +313,31 @@ export function buildExerciseSession({ mode, difficulty, skillLevel = 'beginner'
       transpose: transposeOffset,
       transposeClamped: clamped,
       pattern: preset.pattern,
-      bpm: preset.bpm,
-      label: preset.label,
+      bpm: Number(bpmOverride) || preset.bpm,
+      label: labelOverride || preset.label,
       chordProgression: [],
-      summary: `${preset.label}: ${preset.pattern} @ ${preset.bpm} BPM`
+      summary: `${labelOverride || preset.label}: ${preset.pattern} @ ${Number(bpmOverride) || preset.bpm} BPM`
     };
   }
 
   const pool = CHORD_PRESETS[difficulty] || CHORD_PRESETS.standard;
-  const base = pool[skill] || pool.beginner;
+  const base =
+    Array.isArray(chordOverride) && chordOverride.length
+      ? chordOverride
+      : pool[skill] || pool.beginner;
   const chordProgression = transposeProgression(base, transposeOffset);
+  const bpm =
+    Number(bpmOverride) ||
+    (difficulty === 'easy' ? 70 : difficulty === 'challenge' ? 100 : 85);
   return {
     mode: 'chord',
     difficulty,
     transpose: transposeOffset,
     transposeClamped: clamped,
     chordProgression,
-    bpm: difficulty === 'easy' ? 70 : difficulty === 'challenge' ? 100 : 85,
+    bpm,
     pattern: null,
-    label: 'Chord transition drill',
+    label: labelOverride || 'Chord transition drill',
     summary: chordProgression.join(' → ')
   };
 }

@@ -1,10 +1,23 @@
 import { createProfileStore } from './storage/profile-store.js';
-import { SKILL_QUESTIONS, skillLevelFromScore } from './domain/skill-check.js';
+import {
+  SKILL_QUESTIONS,
+  FOCUS_OPTIONS,
+  skillLevelFromScore,
+  parseKnownSongs,
+  normalizeFocus
+} from './domain/skill-check.js';
 import {
   GENRE_LABELS,
+  MAX_ROADMAPS,
   generateRoadmap as buildRoadmap,
   refreshRoadmapAvailability,
-  findNextLesson
+  findNextLesson,
+  findLessonAfter,
+  migrateRoadmapsOnProfile,
+  getActiveRoadmap,
+  setActiveRoadmap,
+  addRoadmapToProfile,
+  removeRoadmapFromProfile
 } from './domain/roadmap.js';
 import { buildCorridorMap } from './domain/corridor-map.js';
 import {
@@ -12,6 +25,14 @@ import {
   defaultDifficultyForSkill,
   appendPracticeEvent
 } from './domain/exercises.js';
+import {
+  createPracticeClock,
+  tickPracticeClock,
+  msPerBeat as practiceMsPerBeat,
+  parseStrumTokens,
+  currentChordIndex,
+  currentStrumToken
+} from './domain/practice-runner.js';
 import { clampTranspose } from './domain/transpose.js';
 import {
   getLessonDrill,
@@ -19,40 +40,101 @@ import {
   nextStepIndex,
   prevStepIndex,
   allStepsComplete,
-  msPerBeat
+  msPerBeat,
+  cueForStep,
+  lessonPracticeConfig,
+  practiceModeForLessonType
 } from './domain/lesson-player.js';
 import {
   applyLearningPrompt,
   shouldAutoRefreshPrompt,
   buildLearningPrompt
 } from './domain/learning-prompt.js';
+import { askAssistant, createAssistantMessage } from './domain/assistant.js';
+import {
+  CHORD_ROOTS,
+  listVariations,
+  listQualityGroups,
+  chordSymbolFor,
+  lookupChord,
+  getChordInfo,
+  upsertChordBankEntry
+} from './domain/chord-catalog.js';
+import { renderChordDiagramHtml } from './ui/chord-diagram.js';
+import {
+  renderSharedPracticeStageHtml,
+  renderShapeReviewHtml
+} from './ui/practice-stage.js';
 
 const store = createProfileStore();
+
+const WIZARD_INTAKE_STEPS = ['genres', 'songs', 'focus'];
 
 let authTab = 'signin';
 let currentUser = null;
 let skillCheckIndex = 0;
 let skillCheckScore = 0;
 let skillCheckChoice = null;
+let wizardPhase = 'questions'; // questions | intake
+let wizardIntakeIndex = 0;
+let wizardDraft = { genres: [], songsText: '', focus: 'balanced' };
 let activeLesson = null;
 let lessonDrill = null;
 let lessonStepIndex = 0;
 let lessonTimerId = null;
 let lessonTimerRunning = false;
-let lessonBeat = 0;
+let lessonClock = null;
+let lessonSession = null;
 let practiceMode = 'chord';
 let practiceTranspose = 0;
 let practiceSession = null;
+let practiceClock = null;
+let practiceTimerId = null;
+let practiceRunning = false;
+let practiceAudioCtx = null;
+let practiceBpmOverride = null;
+let practiceChordOverride = null;
+let finderRoot = 'C';
+let finderQuality = 'major';
+let finderVariation = 0;
+let finderView = 'diagrams';
+let finderShowNoteLabels = false;
+let finderQualityFilter = 'popular';
+const FINDER_PAGE_SIZE = 6;
 let promptRefreshTimer = null;
 let activeDialogId = null;
 let dialogReturnFocus = null;
 let corridorModel = null;
 let selectedStationId = null;
 let clockTimerId = null;
+/** @type {Array<{ role: string, content: string }>} */
+let assistantMessages = [];
+let assistantPanelOpen = false;
+let assistantBusy = false;
+/** Default zoom so station labels are readable (viewBox zoom stays crisp). */
+const MAP_DEFAULT_SCALE = 2;
+let mapViews = {
+  overview: { scale: MAP_DEFAULT_SCALE, centerX: null, centerY: null, base: null, bound: false },
+  roadmap: { scale: MAP_DEFAULT_SCALE, centerX: null, centerY: null, base: null, bound: false }
+};
 
 function persistCurrentUser() {
   if (!currentUser) return;
+  migrateRoadmapsOnProfile(currentUser);
   currentUser = store.upsertProfile(currentUser);
+}
+
+function ensureProfileShape() {
+  if (!currentUser) return;
+  migrateRoadmapsOnProfile(currentUser);
+  if (!Array.isArray(currentUser.knownSongs)) currentUser.knownSongs = [];
+  if (!Array.isArray(currentUser.chordBank)) currentUser.chordBank = [];
+  if (!Array.isArray(currentUser.library)) currentUser.library = [];
+  if (!currentUser.learningFocus) currentUser.learningFocus = 'balanced';
+  if (!currentUser.preferences) currentUser.preferences = {};
+  if (currentUser.preferences.assistantEnabled === undefined) {
+    currentUser.preferences.assistantEnabled = true;
+  }
 }
 
 function showAuthError(msg) {
@@ -83,9 +165,7 @@ function openDialog(id, { initialFocus } = {}) {
   dialog.removeAttribute('hidden');
   const focusables = getFocusable(dialog);
   const target =
-    (initialFocus && dialog.querySelector(initialFocus)) ||
-    focusables[0] ||
-    dialog;
+    (initialFocus && dialog.querySelector(initialFocus)) || focusables[0] || dialog;
   requestAnimationFrame(() => target.focus?.());
 }
 
@@ -159,6 +239,7 @@ function continueAsGuest() {
 
 function enterApp(profile) {
   currentUser = profile;
+  ensureProfileShape();
   store.setSession(profile.id);
   closeDialog('auth-gate');
   practiceTranspose = 0;
@@ -166,29 +247,44 @@ function enterApp(profile) {
   if (diff) diff.value = defaultDifficultyForSkill(profile.skillLevel);
   renderAll();
   refreshPracticeSession();
+  syncAssistantVisibility();
   if (!profile.skillCheckDone) openSkillCheck();
   lucide.createIcons();
 }
 
 function signOut() {
   stopLessonTimer();
+  stopPracticeRun();
   clearTimeout(promptRefreshTimer);
   store.setSession(null);
   currentUser = null;
   activeLesson = null;
   lessonDrill = null;
   practiceSession = null;
+  assistantMessages = [];
+  assistantPanelOpen = false;
+  syncAssistantVisibility();
   closeDialog('skill-check-modal');
+  closeDialog('roadmap-intake-modal');
   document.getElementById('auth-form').reset();
   setAuthTab('signin');
   openDialog('auth-gate', { initialFocus: '#auth-email' });
   lucide.createIcons();
 }
 
+/* ——— Onboarding wizard ——— */
+
 function openSkillCheck() {
   skillCheckIndex = 0;
   skillCheckScore = 0;
   skillCheckChoice = null;
+  wizardPhase = 'questions';
+  wizardIntakeIndex = 0;
+  wizardDraft = {
+    genres: [...(currentUser?.genres || [])],
+    songsText: (currentUser?.knownSongs || []).join('\n'),
+    focus: currentUser?.learningFocus || 'balanced'
+  };
   openDialog('skill-check-modal');
   renderSkillCheckStep();
 }
@@ -197,57 +293,174 @@ function rerunSkillCheck() {
   openSkillCheck();
 }
 
-function renderSkillCheckStep() {
-  const q = SKILL_QUESTIONS[skillCheckIndex];
-  const container = document.getElementById('skill-check-steps');
-  document.getElementById('skill-check-progress').textContent =
-    `Question ${skillCheckIndex + 1} of ${SKILL_QUESTIONS.length}`;
-  document.getElementById('skill-check-next').textContent =
-    skillCheckIndex === SKILL_QUESTIONS.length - 1 ? 'Finish' : 'Next';
-
-  container.innerHTML = `
-    <p class="font-medium mb-3">${q.prompt}</p>
-    <div class="space-y-2">
-      ${q.options
-        .map(
-          (opt) => `
-        <label class="flex items-center gap-3 border border-app-border rounded-md p-3 cursor-pointer hover:border-app-accent transition-colors">
-          <input type="radio" name="skill-q" value="${opt.score}" onchange="skillCheckChoice = Number(this.value)">
-          <span class="text-sm">${opt.label}</span>
-        </label>
-      `
-        )
-        .join('')}
-    </div>
-  `;
-  skillCheckChoice = null;
-  const firstOption = container.querySelector('input[name="skill-q"]');
-  if (firstOption) requestAnimationFrame(() => firstOption.focus());
+function wizardTotalSteps() {
+  return SKILL_QUESTIONS.length + WIZARD_INTAKE_STEPS.length;
 }
 
-function advanceSkillCheck() {
-  const selected = document.querySelector('input[name="skill-q"]:checked');
-  if (!selected) return;
-  skillCheckScore += Number(selected.value);
-  skillCheckIndex += 1;
+function wizardCurrentStepNumber() {
+  if (wizardPhase === 'questions') return skillCheckIndex + 1;
+  return SKILL_QUESTIONS.length + wizardIntakeIndex + 1;
+}
 
-  if (skillCheckIndex >= SKILL_QUESTIONS.length) {
-    currentUser.skillLevel = skillLevelFromScore(skillCheckScore);
-    currentUser.skillCheckDone = true;
-    if (!currentUser.genres.length) {
-      currentUser.genres = ['acoustic-folk', 'rock-alt'];
-    }
-    const diff = document.getElementById('practice-difficulty');
-    if (diff) diff.value = defaultDifficultyForSkill(currentUser.skillLevel);
-    rebuildLearningPrompt();
-    persistCurrentUser();
-    closeDialog('skill-check-modal');
-    renderAll();
-    refreshPracticeSession();
+function renderSkillCheckStep() {
+  const container = document.getElementById('skill-check-steps');
+  const title = document.getElementById('skill-check-title');
+  const lead = document.getElementById('skill-check-lead');
+  const progress = document.getElementById('skill-check-progress');
+  const nextBtn = document.getElementById('skill-check-next');
+  if (!container) return;
+
+  progress.textContent = `Step ${wizardCurrentStepNumber()} of ${wizardTotalSteps()}`;
+  nextBtn.textContent =
+    wizardPhase === 'intake' && wizardIntakeIndex === WIZARD_INTAKE_STEPS.length - 1
+      ? 'Finish'
+      : 'Next';
+
+  if (wizardPhase === 'questions') {
+    const q = SKILL_QUESTIONS[skillCheckIndex];
+    title.textContent = 'Getting to know your playing';
+    lead.textContent = 'Technique questions so we place you at the right level.';
+    container.innerHTML = `
+      <p class="font-medium mb-3">${q.prompt}</p>
+      <div class="space-y-2">
+        ${q.options
+          .map(
+            (opt) => `
+          <label class="flex items-center gap-3 border border-app-border rounded-md p-3 cursor-pointer hover:border-app-accent transition-colors">
+            <input type="radio" name="skill-q" value="${opt.score}" onchange="skillCheckChoice = Number(this.value)">
+            <span class="text-sm">${opt.label}</span>
+          </label>
+        `
+          )
+          .join('')}
+      </div>
+    `;
+    skillCheckChoice = null;
+    const firstOption = container.querySelector('input[name="skill-q"]');
+    if (firstOption) requestAnimationFrame(() => firstOption.focus());
     return;
   }
 
+  const step = WIZARD_INTAKE_STEPS[wizardIntakeIndex];
+  if (step === 'genres') {
+    title.textContent = 'Music interests';
+    lead.textContent = 'Pick the styles you care about most.';
+    container.innerHTML = `
+      <div class="flex flex-wrap gap-2">
+        ${Object.entries(GENRE_LABELS)
+          .map(
+            ([id, label]) => `
+          <label class="cursor-pointer">
+            <input type="checkbox" value="${id}" class="peer sr-only wizard-genre"
+              ${wizardDraft.genres.includes(id) ? 'checked' : ''}>
+            <span class="inline-block px-3 py-2 rounded-md border border-app-border text-sm peer-checked:border-app-accent peer-checked:bg-app-field">${label}</span>
+          </label>
+        `
+          )
+          .join('')}
+      </div>
+    `;
+  } else if (step === 'songs') {
+    title.textContent = 'Songs you can play';
+    lead.textContent = 'List any songs you already play — or want to learn. Optional.';
+    container.innerHTML = `
+      <textarea id="wizard-songs" rows="4" class="field-input w-full border border-app-border rounded-md px-3 py-2.5 text-sm"
+        placeholder="One per line or comma-separated">${escapeHtml(wizardDraft.songsText)}</textarea>
+    `;
+    requestAnimationFrame(() => document.getElementById('wizard-songs')?.focus());
+  } else {
+    title.textContent = 'Technique or songs?';
+    lead.textContent = 'We’ll shape your first roadmap around this preference.';
+    container.innerHTML = `
+      <div class="space-y-2">
+        ${FOCUS_OPTIONS.map(
+          (opt) => `
+          <label class="flex items-start gap-3 border border-app-border rounded-md p-3 cursor-pointer hover:border-app-accent transition-colors">
+            <input type="radio" name="wizard-focus" value="${opt.id}" class="mt-1"
+              ${wizardDraft.focus === opt.id ? 'checked' : ''}>
+            <span>
+              <span class="block text-sm font-medium">${opt.label}</span>
+              <span class="block text-xs text-app-muted mt-0.5">${opt.description}</span>
+            </span>
+          </label>
+        `
+        ).join('')}
+      </div>
+    `;
+  }
+}
+
+function captureWizardIntakeStep() {
+  const step = WIZARD_INTAKE_STEPS[wizardIntakeIndex];
+  if (step === 'genres') {
+    wizardDraft.genres = Array.from(
+      document.querySelectorAll('.wizard-genre:checked')
+    ).map((el) => el.value);
+    return wizardDraft.genres.length > 0;
+  }
+  if (step === 'songs') {
+    wizardDraft.songsText = document.getElementById('wizard-songs')?.value || '';
+    return true;
+  }
+  if (step === 'focus') {
+    const selected = document.querySelector('input[name="wizard-focus"]:checked');
+    wizardDraft.focus = normalizeFocus(selected?.value || 'balanced');
+    return true;
+  }
+  return true;
+}
+
+function finishSkillWizard() {
+  currentUser.skillLevel = skillLevelFromScore(skillCheckScore);
+  currentUser.skillCheckDone = true;
+  currentUser.genres = wizardDraft.genres.length
+    ? wizardDraft.genres
+    : ['acoustic-folk', 'rock-alt'];
+  currentUser.knownSongs = parseKnownSongs(wizardDraft.songsText);
+  currentUser.learningFocus = normalizeFocus(wizardDraft.focus);
+  const diff = document.getElementById('practice-difficulty');
+  if (diff) diff.value = defaultDifficultyForSkill(currentUser.skillLevel);
+  rebuildLearningPrompt();
+  persistCurrentUser();
+  closeDialog('skill-check-modal');
+  renderAll();
+  refreshPracticeSession();
+}
+
+function advanceSkillCheck() {
+  if (wizardPhase === 'questions') {
+    const selected = document.querySelector('input[name="skill-q"]:checked');
+    if (!selected) return;
+    skillCheckScore += Number(selected.value);
+    skillCheckIndex += 1;
+    if (skillCheckIndex >= SKILL_QUESTIONS.length) {
+      wizardPhase = 'intake';
+      wizardIntakeIndex = 0;
+      renderSkillCheckStep();
+      return;
+    }
+    renderSkillCheckStep();
+    return;
+  }
+
+  if (!captureWizardIntakeStep()) {
+    alert('Pick at least one music interest to continue.');
+    return;
+  }
+  wizardIntakeIndex += 1;
+  if (wizardIntakeIndex >= WIZARD_INTAKE_STEPS.length) {
+    finishSkillWizard();
+    return;
+  }
   renderSkillCheckStep();
+}
+
+function escapeHtml(value = '') {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 function rebuildLearningPrompt(opts = {}) {
@@ -277,11 +490,12 @@ function regenerateLearningPrompt() {
 
 function resetLearningPrompt() {
   if (!currentUser) return;
-  // Default template from skill/genres only (ignore recent practice / roadmap title).
   const snapshot = {
     ...currentUser,
     practiceHistory: [],
     roadmap: null,
+    roadmaps: [],
+    activeRoadmapId: null,
     preferences: { ...currentUser.preferences, continuousAiAdaptation: true }
   };
   const fresh = buildLearningPrompt(snapshot, { force: true });
@@ -292,7 +506,6 @@ function resetLearningPrompt() {
       inputsHash: fresh.inputsHash,
       source: fresh.source
     };
-    // Align hash with live profile so the next practice event can refresh again
     rebuildLearningPrompt({ force: true });
   } else {
     rebuildLearningPrompt();
@@ -309,6 +522,7 @@ function savePreferences() {
     (el) => el.value
   );
   currentUser.preferences.continuousAiAdaptation = document.getElementById('pref-ai').checked;
+  currentUser.preferences.assistantEnabled = document.getElementById('pref-assistant').checked;
   currentUser.preferences.cloudSync = document.getElementById('pref-cloud').checked;
   rebuildLearningPrompt();
   persistCurrentUser();
@@ -316,61 +530,174 @@ function savePreferences() {
   if (diff) diff.value = defaultDifficultyForSkill(currentUser.skillLevel);
   renderAll();
   refreshPracticeSession();
+  syncAssistantVisibility();
 
   const saved = document.getElementById('prefs-saved');
   saved.classList.remove('hidden');
   setTimeout(() => saved.classList.add('hidden'), 1500);
 }
 
+/* ——— Roadmap generation interview ——— */
+
 function generateRoadmap() {
   if (!currentUser) return;
+  ensureProfileShape();
   if (!currentUser.skillLevel) {
     alert('Set a skill level first (Preferences or skill check).');
     switchView('profile');
     return;
   }
-  if (!currentUser.genres.length) {
-    alert('Pick at least one genre in Preferences.');
-    switchView('profile');
+  if ((currentUser.roadmaps || []).length >= MAX_ROADMAPS) {
+    alert(`You can keep up to ${MAX_ROADMAPS} roadmaps. Delete one from the Roadmap page first.`);
+    switchView('roadmap');
     return;
   }
+  openRoadmapIntake();
+}
 
-  if (currentUser.roadmap) {
-    const ok = confirm(
-      'Generating a new roadmap will replace your current plan and progress. Continue?'
-    );
-    if (!ok) return;
+function openRoadmapIntake() {
+  const genreBox = document.getElementById('intake-genre-options');
+  const songs = document.getElementById('intake-songs');
+  const focusBox = document.getElementById('intake-focus-options');
+  const prefGenres = currentUser.genres?.length
+    ? currentUser.genres
+    : ['acoustic-folk'];
+  genreBox.innerHTML = Object.entries(GENRE_LABELS)
+    .map(
+      ([id, label]) => `
+      <label class="cursor-pointer">
+        <input type="checkbox" value="${id}" class="peer sr-only intake-genre"
+          ${prefGenres.includes(id) ? 'checked' : ''}>
+        <span class="inline-block px-3 py-2 rounded-md border border-app-border text-sm peer-checked:border-app-accent peer-checked:bg-app-field">${label}</span>
+      </label>
+    `
+    )
+    .join('');
+  songs.value = (currentUser.knownSongs || []).join('\n');
+  const focus = currentUser.learningFocus || 'balanced';
+  focusBox.innerHTML = FOCUS_OPTIONS.map(
+    (opt) => `
+    <label class="flex items-start gap-3 border border-app-border rounded-md p-3 cursor-pointer hover:border-app-accent transition-colors">
+      <input type="radio" name="intake-focus" value="${opt.id}" class="mt-1" ${
+        focus === opt.id ? 'checked' : ''
+      }>
+      <span>
+        <span class="block text-sm font-medium">${opt.label}</span>
+        <span class="block text-xs text-app-muted mt-0.5">${opt.description}</span>
+      </span>
+    </label>
+  `
+  ).join('');
+  openDialog('roadmap-intake-modal');
+}
+
+function closeRoadmapIntake() {
+  closeDialog('roadmap-intake-modal');
+}
+
+function confirmRoadmapIntake() {
+  if (!currentUser) return;
+  const genres = Array.from(document.querySelectorAll('.intake-genre:checked')).map(
+    (el) => el.value
+  );
+  if (!genres.length) {
+    alert('Pick at least one music interest.');
+    return;
   }
+  const knownSongs = parseKnownSongs(document.getElementById('intake-songs')?.value || '');
+  const focus = normalizeFocus(
+    document.querySelector('input[name="intake-focus"]:checked')?.value || 'balanced'
+  );
+
+  currentUser.genres = genres;
+  currentUser.knownSongs = knownSongs;
+  currentUser.learningFocus = focus;
 
   try {
-    currentUser.roadmap = buildRoadmap({
+    const roadmap = buildRoadmap({
       skillLevel: currentUser.skillLevel,
-      genres: currentUser.genres
+      genres,
+      knownSongs,
+      focus
     });
+    addRoadmapToProfile(currentUser, roadmap);
   } catch (err) {
     alert(err.message || 'Could not generate roadmap.');
-    switchView('profile');
     return;
   }
 
+  rebuildLearningPrompt();
   persistCurrentUser();
+  closeRoadmapIntake();
   renderAll();
   switchView('roadmap');
 }
 
-function renderRoadmap() {
+function selectRoadmapLine(roadmapId) {
+  if (!currentUser) return;
+  setActiveRoadmap(currentUser, roadmapId);
+  persistCurrentUser();
+  renderAll();
+}
+
+function deleteRoadmapLine(roadmapId) {
+  if (!currentUser) return;
+  const ok = confirm('Delete this learning line and its progress?');
+  if (!ok) return;
+  removeRoadmapFromProfile(currentUser, roadmapId);
+  persistCurrentUser();
+  renderAll();
+}
+
+function renderRoadmap({ preserveSelection = null } = {}) {
   const body = document.getElementById('roadmap-body');
   const subtitle = document.getElementById('roadmap-subtitle');
-  const roadmap = currentUser?.roadmap;
+  const switcher = document.getElementById('roadmap-line-switcher');
+  ensureProfileShape();
+  const roadmaps = currentUser?.roadmaps || [];
+  const roadmap = getActiveRoadmap(currentUser);
+  const keepStationId = preserveSelection || selectedStationId;
+
+  if (switcher) {
+    if (!roadmaps.length) {
+      switcher.innerHTML = '';
+    } else {
+      switcher.innerHTML = roadmaps
+        .map((rm) => {
+          const active = rm.id === currentUser.activeRoadmapId;
+          return `
+          <div class="inline-flex items-center gap-1">
+            <button type="button" onclick="selectRoadmapLine('${rm.id}')"
+              class="px-3 py-1.5 rounded-md text-sm font-medium border ${
+                active
+                  ? 'border-app-accent bg-app-field text-app-accent'
+                  : 'border-app-border text-app-muted hover:text-app-text'
+              }">${escapeHtml(rm.title)}</button>
+            <button type="button" onclick="deleteRoadmapLine('${rm.id}')"
+              class="px-2 py-1.5 rounded-md text-xs text-app-muted hover:text-app-text border border-transparent hover:border-app-border"
+              aria-label="Delete ${escapeHtml(rm.title)}">×</button>
+          </div>`;
+        })
+        .join('');
+    }
+  }
+
+  renderHubMap('roadmap');
+  if (keepStationId) {
+    selectCorridorStation(keepStationId, { silent: true, syncList: false });
+  }
 
   if (!roadmap) {
-    subtitle.textContent = 'Generate a plan from your skill and genres.';
+    subtitle.textContent = `Up to ${MAX_ROADMAPS} lines from Central Station.`;
     body.innerHTML =
-      '<p class="text-app-muted text-sm">No roadmap yet. Set preferences, then generate one.</p>';
+      '<p class="text-app-muted text-sm">No roadmap yet. Generate a line — stations will appear on the map above.</p>';
     return;
   }
 
-  subtitle.textContent = `Targeting: ${roadmap.title}`;
+  const selectedPhaseId =
+    corridorModel?.stations?.find((s) => s.id === selectedStationId)?.phaseId || null;
+
+  subtitle.textContent = `Active: ${roadmap.title} · ${roadmaps.length}/${MAX_ROADMAPS} lines`;
   body.innerHTML = `
     <div class="relative border-l border-app-border ml-3 space-y-8">
       ${roadmap.phases
@@ -390,13 +717,14 @@ function renderRoadmap() {
                   ? '<span class="text-xs text-app-muted font-medium border border-app-border rounded px-2 py-1">Ready</span>'
                   : '<i data-lucide="lock" class="w-4 h-4 text-app-muted"></i>';
           const muted = phase.status === 'locked' ? 'opacity-50' : '';
+          const selected = selectedPhaseId === phase.id ? 'is-phase-selected' : '';
           return `
-            <div class="relative pl-8 ${muted}">
+            <div class="relative pl-8 roadmap-phase ${muted} ${selected}" data-phase-id="${phase.id}">
               <span class="absolute -left-3 top-1 bg-app-bg rounded-full">${icon}</span>
               <div class="flex items-center justify-between mb-4">
                 <h3 class="font-serif text-xl font-medium tracking-tightest ${
                   phase.status === 'in-progress' || phase.status === 'available'
-                    ? 'text-white'
+                    ? 'text-app-text'
                     : 'text-app-muted'
                 }">${phase.title}</h3>
                 ${badge}
@@ -452,7 +780,7 @@ function stopLessonTimer() {
   if (lessonTimerId) clearInterval(lessonTimerId);
   lessonTimerId = null;
   lessonTimerRunning = false;
-  lessonBeat = 0;
+  if (lessonClock) lessonClock.running = false;
   const btn = document.getElementById('lesson-timer-btn');
   if (btn) btn.textContent = 'Start';
   const ind = document.getElementById('lesson-beat-indicator');
@@ -460,77 +788,130 @@ function stopLessonTimer() {
 }
 
 function getActiveLessonRecord() {
-  if (!activeLesson || !currentUser?.roadmap) return null;
-  const phase = currentUser.roadmap.phases.find((p) => p.id === activeLesson.phaseId);
+  const roadmap = getActiveRoadmap(currentUser);
+  if (!activeLesson || !roadmap) return null;
+  const phase = roadmap.phases.find((p) => p.id === activeLesson.phaseId);
   const lesson = phase?.lessons.find((l) => l.id === activeLesson.lessonId);
   if (!lesson || !phase) return null;
-  return { phase, lesson };
+  return { phase, lesson, roadmap };
 }
 
-function renderLessonCue(cue) {
+function syncLessonSessionFromDrill() {
+  if (!lessonDrill) {
+    lessonSession = null;
+    lessonClock = null;
+    return;
+  }
+  const bpm = Number(document.getElementById('lesson-bpm')?.value) || lessonDrill.defaultBpm;
+  lessonSession = lessonPracticeConfig(lessonDrill, bpm, lessonStepIndex);
+  lessonClock = createPracticeClock({
+    mode: lessonSession.mode,
+    bpm: lessonSession.bpm,
+    beatsPerChord: lessonSession.beatsPerChord || 4,
+    chordCount: Math.max(lessonSession.chordProgression?.length || 1, 1),
+    strumTokens:
+      lessonSession.strumTokens || parseStrumTokens(lessonSession.pattern || '')
+  });
+}
+
+function renderLessonCue() {
   const el = document.getElementById('lesson-cue');
-  if (!el || !cue) return;
+  if (!el || !lessonDrill) return;
+  const cue = cueForStep(lessonDrill.type, lessonStepIndex, lessonDrill.cue, lessonDrill);
+  const session = lessonSession || lessonPracticeConfig(lessonDrill, undefined, lessonStepIndex);
+  const activeIdx = lessonClock ? currentChordIndex(lessonClock) : 0;
+
+  if (cue.kind === 'shape-review' || cue.kind === 'chords') {
+    el.innerHTML = renderShapeReviewHtml(cue.beats || [], activeIdx, cue.patternLabel);
+    return;
+  }
+
   if (cue.kind === 'capo') {
     el.innerHTML = `
-      <p class="text-xs text-app-muted uppercase tracking-wider">${cue.patternLabel}</p>
-      <p class="font-serif text-3xl font-semibold tracking-tightest text-white">${cue.display}</p>
-      <p class="text-sm text-app-muted">Shape <span class="text-app-text font-medium">${cue.shapeChord}</span> at capo ${cue.capoFret} sounds as <span class="text-app-accent font-medium">${cue.soundingChord}</span></p>
+      ${renderSharedPracticeStageHtml({
+        session,
+        clock: lessonClock,
+        running: lessonTimerRunning,
+        capo: {
+          fret: cue.capoFret,
+          shapeChord: cue.shapeChord,
+          soundingChord: cue.soundingChord
+        },
+        diagramSize: 'md'
+      })}
     `;
     return;
   }
-  const beats = cue.beats || [];
-  el.innerHTML = `
-    <p class="text-xs text-app-muted uppercase tracking-wider mb-3">${cue.patternLabel}</p>
-    <div class="flex flex-wrap items-center justify-center gap-2">
-      ${beats
-        .map(
-          (b, i) => `
-        <span data-beat-index="${i}" class="lesson-beat-cell min-w-[2.5rem] px-3 py-2 rounded-md border border-app-border bg-[#1A1A1A] font-serif text-xl font-semibold">${b}</span>
-      `
-        )
-        .join('')}
-    </div>
-  `;
+
+  el.innerHTML = renderSharedPracticeStageHtml({
+    session,
+    clock: lessonClock,
+    running: lessonTimerRunning,
+    diagramSize: 'md'
+  });
 }
 
-function highlightLessonBeat() {
-  const cells = document.querySelectorAll('.lesson-beat-cell');
-  if (!cells.length) {
-    document.getElementById('lesson-beat-indicator').textContent = String(lessonBeat + 1);
+function updateLessonBeatIndicator() {
+  const ind = document.getElementById('lesson-beat-indicator');
+  if (!ind || !lessonClock) {
+    if (ind) ind.textContent = '—';
     return;
   }
-  cells.forEach((cell, i) => {
-    if (i === lessonBeat % cells.length) {
-      cell.classList.add('border-app-accent', 'text-app-accent');
-      cell.classList.remove('border-app-border');
-    } else {
-      cell.classList.remove('border-app-accent', 'text-app-accent');
-      cell.classList.add('border-app-border');
-    }
-  });
-  document.getElementById('lesson-beat-indicator').textContent = `Beat ${(lessonBeat % cells.length) + 1}`;
+  if (lessonSession?.mode === 'chord') {
+    const chords = lessonSession.chordProgression || [];
+    ind.textContent = `Chord ${currentChordIndex(lessonClock) + 1}/${Math.max(chords.length, 1)}`;
+  } else {
+    ind.textContent = currentStrumToken(lessonClock) || `Beat ${lessonClock.beat + 1}`;
+  }
 }
 
 function toggleLessonTimer() {
   if (lessonTimerRunning) {
     stopLessonTimer();
+    renderLessonCue();
     return;
   }
-  const bpm = Number(document.getElementById('lesson-bpm')?.value) || lessonDrill?.defaultBpm || 72;
+  syncLessonSessionFromDrill();
+  if (!lessonSession || !lessonClock) return;
+
+  ensurePracticeAudio();
   lessonTimerRunning = true;
+  lessonClock.running = true;
   document.getElementById('lesson-timer-btn').textContent = 'Pause';
-  lessonBeat = 0;
-  highlightLessonBeat();
+  playMetronomeClick(true);
+  renderLessonCue();
+  updateLessonBeatIndicator();
+
   lessonTimerId = setInterval(() => {
-    lessonBeat += 1;
-    highlightLessonBeat();
-  }, msPerBeat(bpm));
+    const result = tickPracticeClock(lessonClock);
+    if (!result) return;
+    lessonClock = result.clock;
+    playMetronomeClick(result.hints.accent);
+    renderLessonCue();
+    updateLessonBeatIndicator();
+  }, msPerBeat(lessonSession.bpm));
 }
 
 function onLessonBpmChange() {
-  if (!lessonTimerRunning) return;
+  const wasRunning = lessonTimerRunning;
   stopLessonTimer();
-  toggleLessonTimer();
+  syncLessonSessionFromDrill();
+  renderLessonCue();
+  if (wasRunning) toggleLessonTimer();
+}
+
+function openPracticeFromLesson() {
+  if (!lessonDrill) {
+    openPractice('chord');
+    return;
+  }
+  const bpm = Number(document.getElementById('lesson-bpm')?.value) || lessonDrill.defaultBpm;
+  const mode = practiceModeForLessonType(lessonDrill.type, lessonStepIndex, lessonDrill);
+  const cfg = lessonPracticeConfig(lessonDrill, bpm, lessonStepIndex);
+  openPractice(mode, {
+    bpm,
+    chords: mode === 'chord' && cfg.chordProgression?.length ? cfg.chordProgression.slice() : null
+  });
 }
 
 function renderLessonPlayer() {
@@ -548,7 +929,8 @@ function renderLessonPlayer() {
   document.getElementById('lesson-step-progress').textContent =
     `Step ${lessonStepIndex + 1} of ${steps.length}`;
   document.getElementById('lesson-current-step').textContent = steps[lessonStepIndex];
-  renderLessonCue(lessonDrill.cue);
+  if (!lessonTimerRunning) syncLessonSessionFromDrill();
+  renderLessonCue();
 
   const bpmInput = document.getElementById('lesson-bpm');
   if (bpmInput && !lessonTimerRunning) {
@@ -559,10 +941,15 @@ function renderLessonPlayer() {
     .map((step, i) => {
       const done = lesson.stepsDone.includes(i);
       const current = i === lessonStepIndex;
+      const textClass = current
+        ? 'text-app-text font-medium'
+        : done
+          ? 'text-app-muted line-through'
+          : 'text-app-muted';
       return `
-      <li class="flex items-start gap-2 text-sm px-2 py-1.5 rounded ${current ? 'bg-[#1A1A1A] border border-app-border' : ''}">
-        <span class="text-app-accent font-medium w-5">${done ? '✓' : i + 1}</span>
-        <span class="${done ? 'text-app-muted line-through' : current ? 'text-app-text' : 'text-app-muted'}">${step}</span>
+      <li class="flex items-start gap-2 text-sm px-2 py-1.5 rounded ${current ? 'bg-app-field border border-app-border' : ''}">
+        <span class="text-app-accent font-medium w-5">${done && !current ? '✓' : i + 1}</span>
+        <span class="${textClass}">${step}</span>
       </li>
     `;
     })
@@ -575,15 +962,18 @@ function renderLessonPlayer() {
   lucide.createIcons();
 }
 
-function openLesson(phaseId, lessonId) {
-  const phase = currentUser.roadmap?.phases.find((p) => p.id === phaseId);
+function openLesson(phaseId, lessonId, roadmapId) {
+  ensureProfileShape();
+  if (roadmapId) setActiveRoadmap(currentUser, roadmapId);
+  const roadmap = getActiveRoadmap(currentUser);
+  const phase = roadmap?.phases.find((p) => p.id === phaseId);
   const lesson = phase?.lessons.find((l) => l.id === lessonId);
   if (!lesson || lesson.status === 'locked') return;
 
   stopLessonTimer();
   activeLesson = { phaseId, lessonId };
   if (!Array.isArray(lesson.stepsDone)) lesson.stepsDone = [];
-  lessonDrill = getLessonDrill(lesson.type);
+  lessonDrill = getLessonDrill(lesson.type, lesson.id);
   const firstIncomplete = lessonDrill.steps.findIndex((_, i) => !lesson.stepsDone.includes(i));
   lessonStepIndex = firstIncomplete >= 0 ? firstIncomplete : 0;
   const bpmInput = document.getElementById('lesson-bpm');
@@ -607,6 +997,7 @@ function lessonCompleteStep() {
     lesson.stepsDone.push(lessonStepIndex);
   }
   persistCurrentUser();
+  stopLessonTimer();
   if (lessonStepIndex < lessonDrill.steps.length - 1) {
     lessonStepIndex = nextStepIndex(lessonStepIndex, lessonDrill.steps.length);
   }
@@ -615,6 +1006,7 @@ function lessonCompleteStep() {
 
 function lessonPrevStep() {
   if (!lessonDrill) return;
+  stopLessonTimer();
   lessonStepIndex = prevStepIndex(lessonStepIndex, lessonDrill.steps.length);
   renderLessonPlayer();
 }
@@ -630,44 +1022,195 @@ function toggleLessonStep(index, checked) {
   renderLessonPlayer();
 }
 
-function openNextLesson() {
-  const roadmap = currentUser?.roadmap;
-  if (!roadmap) {
-    switchView('roadmap');
+function closeSkillCheck() {
+  closeDialog('skill-check-modal');
+}
+
+function isAssistantEnabled() {
+  return !!currentUser && currentUser.preferences?.assistantEnabled !== false;
+}
+
+function syncAssistantVisibility() {
+  const root = document.getElementById('assistant-root');
+  const panel = document.getElementById('assistant-panel');
+  const launcher = document.getElementById('assistant-launcher');
+  if (!root || !panel || !launcher) return;
+
+  const enabled = isAssistantEnabled();
+  root.hidden = !enabled;
+  if (!enabled) {
+    assistantPanelOpen = false;
+    panel.hidden = true;
+    launcher.setAttribute('aria-expanded', 'false');
     return;
   }
-  const next = findNextLesson(roadmap);
+
+  panel.hidden = !assistantPanelOpen;
+  launcher.setAttribute('aria-expanded', assistantPanelOpen ? 'true' : 'false');
+  if (assistantPanelOpen) renderAssistantMessages();
+  lucide.createIcons();
+}
+
+function renderAssistantMessages() {
+  const el = document.getElementById('assistant-messages');
+  if (!el) return;
+  if (!assistantMessages.length) {
+    el.innerHTML = `<p class="assistant-msg assistant-msg--empty">Ask anything about guitar technique or practice.<br>Try “What is Travis picking?”</p>`;
+    return;
+  }
+  el.innerHTML = assistantMessages
+    .map((m) => {
+      const kind = m.role === 'user' ? 'user' : m.role === 'error' ? 'error' : 'assistant';
+      const text = String(m.content || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+      return `<div class="assistant-msg assistant-msg--${kind}">${text}</div>`;
+    })
+    .join('');
+  el.scrollTop = el.scrollHeight;
+}
+
+function toggleAssistantPanel(force) {
+  if (!isAssistantEnabled()) return;
+  assistantPanelOpen = typeof force === 'boolean' ? force : !assistantPanelOpen;
+  syncAssistantVisibility();
+  if (assistantPanelOpen) {
+    requestAnimationFrame(() => document.getElementById('assistant-input')?.focus());
+  }
+}
+
+function clearAssistantChat() {
+  assistantMessages = [];
+  renderAssistantMessages();
+}
+
+async function sendAssistantMessage(event) {
+  event?.preventDefault?.();
+  if (!isAssistantEnabled() || assistantBusy) return;
+  const input = document.getElementById('assistant-input');
+  const sendBtn = document.getElementById('assistant-send');
+  const text = input?.value?.trim();
+  if (!text) return;
+
+  assistantMessages.push(createAssistantMessage('user', text));
+  if (input) input.value = '';
+  renderAssistantMessages();
+  assistantBusy = true;
+  if (sendBtn) sendBtn.disabled = true;
+
+  const lessonTitle = (() => {
+    const rec = getActiveLessonRecord();
+    return rec?.lesson?.title || null;
+  })();
+
+  try {
+    const reply = await askAssistant({
+      messages: assistantMessages.filter((m) => m.role === 'user' || m.role === 'assistant'),
+      profile: currentUser,
+      lessonTitle
+    });
+    assistantMessages.push(createAssistantMessage('assistant', reply));
+  } catch (err) {
+    assistantMessages.push({
+      role: 'error',
+      content: err?.message || 'Assistant request failed.'
+    });
+  } finally {
+    assistantBusy = false;
+    if (sendBtn) sendBtn.disabled = false;
+    renderAssistantMessages();
+  }
+}
+
+function resumePrimaryAction() {
+  if (!currentUser) return;
+  if (!currentUser.skillCheckDone) {
+    openSkillCheck();
+    return;
+  }
+  const roadmap = getActiveRoadmap(currentUser);
+  const next = roadmap ? findNextLesson(roadmap) : null;
   if (next) {
     openLesson(next.phase.id, next.lesson.id);
     return;
   }
+  if (!roadmap) {
+    generateRoadmap();
+    return;
+  }
   switchView('roadmap');
+}
+
+function openNextLesson() {
+  resumePrimaryAction();
 }
 
 function completeCurrentLesson() {
   const rec = getActiveLessonRecord();
   if (!rec) return;
-  const { lesson } = rec;
-  const steps = lessonDrill?.steps || getLessonDrill(lesson.type).steps;
+  const { lesson, roadmap } = rec;
+  const steps = lessonDrill?.steps || getLessonDrill(lesson.type, lesson.id).steps;
   if (!allStepsComplete(lesson.stepsDone || [], steps.length)) {
     lesson.stepsDone = steps.map((_, i) => i);
   }
+  const phaseId = activeLesson.phaseId;
+  const lessonId = activeLesson.lessonId;
   lesson.status = 'completed';
   currentUser.practiceHistory = appendPracticeEvent(currentUser.practiceHistory, {
     type: 'lesson',
     summary: lesson.title,
-    meta: { phaseId: activeLesson.phaseId, lessonId: activeLesson.lessonId }
+    meta: { phaseId, lessonId, roadmapId: roadmap.id }
   });
-  refreshRoadmapAvailability(currentUser.roadmap);
+  refreshRoadmapAvailability(roadmap);
   stopLessonTimer();
   persistCurrentUser();
   schedulePromptRefresh();
   renderAll();
+  renderHubMap('both');
+
+  const next = findLessonAfter(roadmap, phaseId, lessonId);
+  if (next) {
+    openLesson(next.phase.id, next.lesson.id, roadmap.id);
+    return;
+  }
+
+  activeLesson = null;
+  lessonDrill = null;
   switchView('roadmap');
 }
 
+/* ——— Timed practice ——— */
+
+function ensurePracticeAudio() {
+  if (practiceAudioCtx) return practiceAudioCtx;
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return null;
+  practiceAudioCtx = new Ctx();
+  return practiceAudioCtx;
+}
+
+function playMetronomeClick(accent = false) {
+  const ctx = ensurePracticeAudio();
+  if (!ctx) return;
+  if (ctx.state === 'suspended') ctx.resume();
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'square';
+  osc.frequency.value = accent ? 1200 : 880;
+  gain.gain.value = accent ? 0.08 : 0.045;
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  const now = ctx.currentTime;
+  osc.start(now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+  osc.stop(now + 0.06);
+}
+
 function setPracticeMode(mode) {
+  stopPracticeRun();
   practiceMode = mode;
+  practiceChordOverride = null;
   document.getElementById('practice-mode-chord').className =
     mode === 'chord'
       ? 'px-4 py-2 rounded-md text-sm font-medium bg-app-accent text-white'
@@ -680,6 +1223,7 @@ function setPracticeMode(mode) {
 }
 
 function nudgeTranspose(delta) {
+  stopPracticeRun();
   const next = practiceTranspose + delta;
   const { value, clamped } = clampTranspose(next);
   practiceTranspose = value;
@@ -692,62 +1236,167 @@ function nudgeTranspose(delta) {
 function refreshPracticeSession() {
   if (!currentUser) return;
   const difficulty = document.getElementById('practice-difficulty')?.value || 'standard';
+  const bpmInput = document.getElementById('practice-bpm-input');
+  const bpmFromInput = bpmInput ? Number(bpmInput.value) : NaN;
+  const bpm =
+    practiceBpmOverride ||
+    (Number.isFinite(bpmFromInput) && bpmFromInput > 0 ? bpmFromInput : undefined);
+
   practiceSession = buildExerciseSession({
     mode: practiceMode,
     difficulty,
     skillLevel: currentUser.skillLevel,
-    transpose: practiceTranspose
+    transpose: practiceTranspose,
+    chordProgression: practiceChordOverride || undefined,
+    bpm,
+    label: practiceChordOverride ? 'Chord finder drill' : undefined
   });
   practiceTranspose = practiceSession.transpose;
+  practiceBpmOverride = null;
 
   document.getElementById('practice-transpose').textContent =
     practiceTranspose === 0 ? '0' : (practiceTranspose > 0 ? '+' : '') + practiceTranspose;
-  document.getElementById('practice-bpm').textContent = `${practiceSession.bpm} BPM`;
+  const bpmLabel = document.getElementById('practice-bpm');
+  if (bpmLabel) bpmLabel.textContent = `${practiceSession.bpm} BPM`;
+  if (bpmInput && document.activeElement !== bpmInput) {
+    bpmInput.value = String(practiceSession.bpm);
+  }
   const hint = document.getElementById('practice-transpose-hint');
   if (hint && practiceSession.transposeClamped) hint.classList.remove('hidden');
 
-  const stage = document.getElementById('practice-stage');
-  if (!stage) return;
+  practiceClock = createPracticeClock({
+    mode: practiceSession.mode,
+    bpm: practiceSession.bpm,
+    beatsPerChord: 4,
+    chordCount: Math.max(practiceSession.chordProgression?.length || 1, 1),
+    strumTokens: parseStrumTokens(practiceSession.pattern || '')
+  });
 
-  if (practiceSession.mode === 'strum') {
-    stage.innerHTML = `
-      <div class="text-center px-4">
-        <p class="text-sm text-app-muted mb-2">${practiceSession.label}</p>
-        <p class="text-3xl font-serif font-semibold tracking-wide">${practiceSession.pattern}</p>
-      </div>
-    `;
-    return;
+  renderPracticeStage();
+  const status = document.getElementById('practice-status');
+  if (status && !practiceRunning) {
+    status.textContent = 'Ready — press Start to begin a timed session.';
   }
+  const startBtn = document.getElementById('practice-start-btn');
+  if (startBtn && !practiceRunning) startBtn.textContent = 'Start';
+}
 
-  const chords = practiceSession.chordProgression;
-  stage.innerHTML = `
-    <div class="flex flex-wrap items-center justify-center gap-4 px-4">
-      ${chords
-        .map(
-          (chord, i) => `
-        <div class="flex items-center gap-4">
-          <div class="text-center">
-            <div class="text-4xl sm:text-5xl font-bold font-serif mb-2 ${
-              i === 0 ? 'text-white' : 'text-app-muted'
-            }">${chord}</div>
-            <div class="text-xs text-app-muted">4 beats</div>
-          </div>
-          ${
-            i < chords.length - 1
-              ? '<div class="flex space-x-1 text-app-accent"><i data-lucide="chevron-right" class="w-5 h-5"></i></div>'
-              : ''
-          }
-        </div>
-      `
-        )
-        .join('')}
-    </div>
-  `;
+function onPracticeBpmChange() {
+  const wasRunning = practiceRunning;
+  stopPracticeRun();
+  practiceBpmOverride = Number(document.getElementById('practice-bpm-input')?.value) || null;
+  refreshPracticeSession();
+  if (wasRunning) togglePracticeRun();
+}
+
+function renderPracticeStage() {
+  const stage = document.getElementById('practice-stage');
+  if (!stage || !practiceSession) return;
+  stage.innerHTML = renderSharedPracticeStageHtml({
+    session: practiceSession,
+    clock: practiceClock,
+    running: practiceRunning,
+    diagramSize: 'md'
+  });
   lucide.createIcons();
 }
 
-function openPractice(mode) {
-  setPracticeMode(mode || 'chord');
+function stopPracticeRun() {
+  if (practiceTimerId) clearInterval(practiceTimerId);
+  practiceTimerId = null;
+  practiceRunning = false;
+  if (practiceClock) practiceClock.running = false;
+  const startBtn = document.getElementById('practice-start-btn');
+  if (startBtn) startBtn.textContent = 'Start';
+}
+
+function togglePracticeRun() {
+  if (!practiceSession) refreshPracticeSession();
+  if (!practiceSession) return;
+  if (practiceRunning) {
+    stopPracticeRun();
+    const status = document.getElementById('practice-status');
+    if (status) status.textContent = 'Paused — press Start to continue.';
+    return;
+  }
+
+  ensurePracticeAudio();
+  if (!practiceClock) {
+    practiceClock = createPracticeClock({
+      mode: practiceSession.mode,
+      bpm: practiceSession.bpm,
+      beatsPerChord: 4,
+      chordCount: Math.max(practiceSession.chordProgression?.length || 1, 1),
+      strumTokens: parseStrumTokens(practiceSession.pattern || '')
+    });
+  }
+  practiceClock.running = true;
+  practiceRunning = true;
+  document.getElementById('practice-start-btn').textContent = 'Pause';
+  document.getElementById('practice-status').textContent =
+    `Running @ ${practiceSession.bpm} BPM — follow the highlight.`;
+
+  playMetronomeClick(true);
+  renderPracticeStage();
+
+  practiceTimerId = setInterval(() => {
+    const result = tickPracticeClock(practiceClock);
+    if (!result) return;
+    practiceClock = result.clock;
+    playMetronomeClick(result.hints.accent);
+    renderPracticeStage();
+    const token =
+      practiceSession.mode === 'strum' ? currentStrumToken(practiceClock) : '';
+    document.getElementById('practice-status').textContent =
+      practiceSession.mode === 'chord'
+        ? `Chord ${currentChordIndex(practiceClock) + 1}/${practiceSession.chordProgression.length} · loops ${practiceClock.loopsCompleted}`
+        : `Hit “${token}” · loops ${practiceClock.loopsCompleted}`;
+  }, practiceMsPerBeat(practiceSession.bpm));
+}
+
+function completePracticeSession() {
+  if (!practiceSession) refreshPracticeSession();
+  if (!practiceSession) return;
+  stopPracticeRun();
+  currentUser.practiceHistory = appendPracticeEvent(currentUser.practiceHistory, {
+    type: practiceSession.mode === 'strum' ? 'strumming' : 'chord-transition',
+    summary: practiceSession.summary,
+    meta: {
+      difficulty: practiceSession.difficulty,
+      transpose: practiceSession.transpose,
+      mode: practiceSession.mode,
+      loops: practiceClock?.loopsCompleted || 0,
+      completed: true
+    }
+  });
+  persistCurrentUser();
+  schedulePromptRefresh();
+  practiceClock = createPracticeClock({
+    mode: practiceSession.mode,
+    bpm: practiceSession.bpm,
+    beatsPerChord: 4,
+    chordCount: Math.max(practiceSession.chordProgression?.length || 1, 1),
+    strumTokens: parseStrumTokens(practiceSession.pattern || '')
+  });
+  renderPracticeStage();
+  document.getElementById('practice-status').textContent =
+    'Session completed and logged. Press Start for another round.';
+  renderAll();
+}
+
+function openPractice(mode, { chords = null, bpm = null } = {}) {
+  stopPracticeRun();
+  practiceMode = mode || 'chord';
+  practiceChordOverride = chords;
+  practiceBpmOverride = bpm;
+  document.getElementById('practice-mode-chord').className =
+    practiceMode === 'chord'
+      ? 'px-4 py-2 rounded-md text-sm font-medium bg-app-accent text-white'
+      : 'px-4 py-2 rounded-md text-sm font-medium border border-app-border text-app-muted hover:text-app-text';
+  document.getElementById('practice-mode-strum').className =
+    practiceMode === 'strum'
+      ? 'px-4 py-2 rounded-md text-sm font-medium bg-app-accent text-white'
+      : 'px-4 py-2 rounded-md text-sm font-medium border border-app-border text-app-muted hover:text-app-text';
   switchView('practice');
 }
 
@@ -760,19 +1409,22 @@ function logCurrentPractice() {
     meta: {
       difficulty: practiceSession.difficulty,
       transpose: practiceSession.transpose,
-      mode: practiceSession.mode
+      mode: practiceSession.mode,
+      manual: true
     }
   });
   persistCurrentUser();
   schedulePromptRefresh();
   renderAll();
-  alert('Practice logged to your local profile.');
+  const status = document.getElementById('practice-status');
+  if (status) status.textContent = 'Practice logged to your local profile.';
 }
 
 function exportProfile() {
   if (!currentUser) return;
+  ensureProfileShape();
   const payload = {
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     profile: { ...currentUser, passwordHash: undefined }
   };
@@ -798,6 +1450,8 @@ function importProfile(event) {
       currentUser.displayName = incoming.displayName || currentUser.displayName;
       currentUser.skillLevel = incoming.skillLevel || currentUser.skillLevel;
       currentUser.genres = incoming.genres || currentUser.genres;
+      currentUser.knownSongs = incoming.knownSongs || currentUser.knownSongs || [];
+      currentUser.learningFocus = incoming.learningFocus || currentUser.learningFocus;
       currentUser.skillCheckDone = incoming.skillCheckDone ?? currentUser.skillCheckDone;
       currentUser.preferences = {
         ...currentUser.preferences,
@@ -805,7 +1459,16 @@ function importProfile(event) {
       };
       currentUser.practiceHistory =
         incoming.practiceHistory || currentUser.practiceHistory;
-      currentUser.roadmap = incoming.roadmap || currentUser.roadmap;
+      if (incoming.roadmaps) {
+        currentUser.roadmaps = incoming.roadmaps;
+        currentUser.activeRoadmapId = incoming.activeRoadmapId || incoming.roadmaps[0]?.id || null;
+        currentUser.roadmap = null;
+      } else if (incoming.roadmap) {
+        currentUser.roadmap = incoming.roadmap;
+        currentUser.roadmaps = [];
+        currentUser.activeRoadmapId = null;
+      }
+      migrateRoadmapsOnProfile(currentUser);
       currentUser.chordBank = incoming.chordBank || currentUser.chordBank;
       currentUser.library = incoming.library || currentUser.library;
       currentUser.dayCount = incoming.dayCount || currentUser.dayCount;
@@ -824,9 +1487,16 @@ function importProfile(event) {
 
 function renderSidebar() {
   document.getElementById('sidebar-name').textContent = currentUser.displayName;
+  const active = getActiveRoadmap(currentUser);
   document.getElementById('sidebar-plan').textContent = currentUser.isGuest
-    ? 'Guest (local)'
-    : 'Local profile';
+    ? 'Guest · local only'
+    : active
+      ? active.title
+      : 'Local profile';
+  const guestBanner = document.getElementById('guest-persistence-banner');
+  if (guestBanner) {
+    guestBanner.hidden = !currentUser.isGuest;
+  }
 }
 
 function updateLocalClock() {
@@ -844,16 +1514,161 @@ function escapeXml(value = '') {
     .replace(/"/g, '&quot;');
 }
 
-function selectCorridorStation(stationId, { silent } = {}) {
-  selectedStationId = stationId;
-  const station = corridorModel?.stations?.find((s) => s.id === stationId) || null;
-  const title = document.getElementById('map-callout-title');
-  const hint = document.getElementById('map-callout-hint');
-  const label = document.getElementById('map-callout-label');
-  const action = document.getElementById('map-callout-action');
+/* ——— Hub map pan/zoom (SVG viewBox — keeps labels crisp) ——— */
+
+function getMapDom(which = 'overview') {
+  if (which === 'roadmap') {
+    return {
+      viewport: document.getElementById('roadmap-map-viewport'),
+      canvas: document.getElementById('roadmap-map-canvas'),
+      svg: document.getElementById('roadmap-map-svg')
+    };
+  }
+  return {
+    viewport: document.getElementById('map-viewport'),
+    canvas: document.getElementById('map-canvas'),
+    svg: document.getElementById('corridor-map-svg')
+  };
+}
+
+function parseMapViewBox(value) {
+  const p = String(value || '0 0 1200 1000')
+    .trim()
+    .split(/\s+/)
+    .map(Number);
+  return {
+    x: Number.isFinite(p[0]) ? p[0] : 0,
+    y: Number.isFinite(p[1]) ? p[1] : 0,
+    w: Number.isFinite(p[2]) && p[2] > 0 ? p[2] : 1200,
+    h: Number.isFinite(p[3]) && p[3] > 0 ? p[3] : 1000
+  };
+}
+
+function syncMapBaseFromModel(which = 'overview') {
+  const key = which === 'roadmap' ? 'roadmap' : 'overview';
+  const state = mapViews[key];
+  if (!state || !corridorModel) return state?.base || null;
+  state.base = parseMapViewBox(corridorModel.viewBox);
+  const hub = corridorModel.hub;
+  if (hub && (state.centerX == null || state.centerY == null)) {
+    state.centerX = hub.x;
+    state.centerY = hub.y;
+  }
+  return state.base;
+}
+
+function applyMapTransform(which = 'overview') {
+  const key = which === 'roadmap' ? 'roadmap' : 'overview';
+  const state = mapViews[key];
+  const { svg, canvas } = getMapDom(key);
+  if (!svg || !state) return;
+  if (canvas) canvas.style.transform = '';
+
+  const base = state.base || syncMapBaseFromModel(key) || parseMapViewBox(svg.getAttribute('viewBox'));
+  state.base = base;
+  const hub = corridorModel?.hub;
+  if (state.centerX == null || state.centerY == null) {
+    state.centerX = hub?.x ?? base.x + base.w / 2;
+    state.centerY = hub?.y ?? base.y + base.h / 2;
+  }
+
+  const scale = Math.min(4, Math.max(0.55, state.scale || 1));
+  state.scale = scale;
+  const w = base.w / scale;
+  const h = base.h / scale;
+  const x = state.centerX - w / 2;
+  const y = state.centerY - h / 2;
+  svg.setAttribute('viewBox', `${x} ${y} ${w} ${h}`);
+}
+
+function zoomHubMap(factor, which = 'overview') {
+  const key = which === 'roadmap' ? 'roadmap' : 'overview';
+  const state = mapViews[key];
+  state.scale = Math.min(4, Math.max(0.55, state.scale * factor));
+  applyMapTransform(key);
+}
+
+function resetHubMapView(which = 'overview') {
+  const key = which === 'roadmap' ? 'roadmap' : 'overview';
+  const hub = corridorModel?.hub;
+  syncMapBaseFromModel(key);
+  mapViews[key].scale = MAP_DEFAULT_SCALE;
+  mapViews[key].centerX = hub?.x ?? mapViews[key].centerX;
+  mapViews[key].centerY = hub?.y ?? mapViews[key].centerY;
+  applyMapTransform(key);
+}
+
+function bindMapPanZoom(which = 'overview') {
+  const key = which === 'roadmap' ? 'roadmap' : 'overview';
+  const state = mapViews[key];
+  if (state.bound) return;
+  const { viewport } = getMapDom(key);
+  if (!viewport) return;
+  state.bound = true;
+
+  let dragging = false;
+  let lastX = 0;
+  let lastY = 0;
+
+  viewport.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('.corridor-station')) return;
+    dragging = true;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    viewport.classList.add('is-dragging');
+    viewport.setPointerCapture?.(e.pointerId);
+  });
+  viewport.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const dx = e.clientX - lastX;
+    const dy = e.clientY - lastY;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    const base = state.base || syncMapBaseFromModel(key);
+    if (!base) return;
+    const rect = viewport.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const visibleW = base.w / state.scale;
+    const visibleH = base.h / state.scale;
+    state.centerX -= (dx * visibleW) / rect.width;
+    state.centerY -= (dy * visibleH) / rect.height;
+    applyMapTransform(key);
+  });
+  const endDrag = (e) => {
+    dragging = false;
+    viewport.classList.remove('is-dragging');
+    try {
+      viewport.releasePointerCapture?.(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+  };
+  viewport.addEventListener('pointerup', endDrag);
+  viewport.addEventListener('pointercancel', endDrag);
+  viewport.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.08 : 1 / 1.08;
+      zoomHubMap(factor, key);
+    },
+    { passive: false }
+  );
+}
+
+function syncMapCallout(station, { prefix = 'map' } = {}) {
+  const title = document.getElementById(`${prefix}-callout-title`);
+  const hint = document.getElementById(`${prefix}-callout-hint`);
+  const label = document.getElementById(`${prefix}-callout-label`);
+  const action = document.getElementById(`${prefix}-callout-action`);
   if (!station) {
     if (title) title.textContent = '—';
-    if (hint) hint.textContent = 'Pick a station on the map.';
+    if (hint) {
+      hint.textContent =
+        prefix === 'roadmap'
+          ? 'Click a station to preview its lessons below.'
+          : 'Pick a station on the map.';
+    }
     if (action) {
       action.disabled = true;
       action.textContent = 'Open lesson';
@@ -861,32 +1676,77 @@ function selectCorridorStation(stationId, { silent } = {}) {
     return;
   }
   if (label) {
-    label.textContent = station.isNext
-      ? 'Next station'
-      : station.kind === 'action'
-        ? 'Start here'
-        : 'Selected station';
+    label.textContent = station.isHub
+      ? 'Central Station'
+      : station.isNext
+        ? 'Next station'
+        : station.kind === 'action'
+          ? 'Start here'
+          : 'Selected station';
   }
   if (title) title.textContent = station.label;
   if (hint) hint.textContent = station.sub;
   if (action) {
     const locked = station.action === 'locked';
     action.disabled = locked;
-    if (station.action === 'generate') action.textContent = 'Generate roadmap';
+    if (station.action === 'generate') action.textContent = 'New roadmap';
     else if (station.action === 'preferences') action.textContent = 'Open Preferences';
     else if (locked) action.textContent = 'Locked';
+    else if (station.isHub) action.textContent = 'New roadmap';
     else action.textContent = 'Open lesson';
   }
-  document.querySelectorAll('#corridor-map-svg .corridor-station').forEach((node) => {
-    node.classList.toggle('is-selected', node.dataset.stationId === stationId);
+}
+
+function selectCorridorStation(stationId, { silent, svgRoot, syncList = true } = {}) {
+  selectedStationId = stationId;
+  const station = corridorModel?.stations?.find((s) => s.id === stationId) || null;
+  syncMapCallout(station, { prefix: 'map' });
+  syncMapCallout(station, { prefix: 'roadmap' });
+
+  const roots = svgRoot
+    ? [svgRoot]
+    : [document.getElementById('corridor-map-svg'), document.getElementById('roadmap-map-svg')];
+  roots.filter(Boolean).forEach((svg) => {
+    svg.querySelectorAll('.corridor-station').forEach((node) => {
+      node.classList.toggle('is-selected', node.dataset.stationId === stationId);
+    });
   });
+
+  if (syncList && station?.roadmapId && currentUser) {
+    const changed = currentUser.activeRoadmapId !== station.roadmapId;
+    if (changed) {
+      setActiveRoadmap(currentUser, station.roadmapId);
+      persistCurrentUser();
+      if (!silent) renderRoadmapKeepingSelection(stationId);
+    } else if (!silent) {
+      highlightRoadmapPhase(station.phaseId);
+    }
+  }
+
   if (!silent) lucide.createIcons();
+}
+
+function renderRoadmapKeepingSelection(stationId) {
+  const keep = stationId || selectedStationId;
+  renderRoadmap({ preserveSelection: keep });
+}
+
+function highlightRoadmapPhase(phaseId) {
+  const body = document.getElementById('roadmap-body');
+  if (!body) return;
+  body.querySelectorAll('[data-phase-id]').forEach((el) => {
+    const active = phaseId && el.dataset.phaseId === phaseId;
+    el.classList.toggle('is-phase-selected', active);
+    if (active) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  });
 }
 
 function activateSelectedStation() {
   const station = corridorModel?.stations?.find((s) => s.id === selectedStationId);
   if (!station || station.action === 'locked') return;
-  if (station.action === 'generate') {
+  if (station.action === 'generate' || (station.isHub && station.action === 'generate')) {
     generateRoadmap();
     return;
   }
@@ -894,42 +1754,20 @@ function activateSelectedStation() {
     switchView('profile');
     return;
   }
+  if (station.roadmapId) {
+    setActiveRoadmap(currentUser, station.roadmapId);
+    persistCurrentUser();
+  }
   if (station.phaseId && station.lessonId) {
-    openLesson(station.phaseId, station.lessonId);
+    openLesson(station.phaseId, station.lessonId, station.roadmapId);
   }
 }
 
-function renderCorridorMap() {
-  corridorModel = buildCorridorMap({
-    roadmap: currentUser?.roadmap,
-    genres: currentUser?.genres || []
-  });
+function paintHubSvg(svg, model) {
+  if (!svg || !model) return;
+  svg.setAttribute('viewBox', model.viewBox);
 
-  const legend = document.getElementById('corridor-legend');
-  if (legend) {
-    legend.innerHTML = (corridorModel.legend || [])
-      .map(
-        (item) => `
-      <span class="legend-item">
-        <span class="swatch" style="background:${item.color}"></span>
-        ${escapeXml(item.label)}
-      </span>`
-      )
-      .join('');
-  }
-
-  const courseLabel = document.getElementById('overview-course-label');
-  if (courseLabel) {
-    courseLabel.textContent = corridorModel.courseTitle
-      ? corridorModel.courseTitle
-      : 'Your learning corridor';
-  }
-
-  const svg = document.getElementById('corridor-map-svg');
-  if (!svg) return;
-  svg.setAttribute('viewBox', corridorModel.viewBox);
-
-  const routesMarkup = corridorModel.routes
+  const routesMarkup = model.routes
     .map(
       (route) => `
     <path class="corridor-route${route.dashed ? ' is-dashed' : ''}" data-route-id="${escapeXml(
@@ -938,19 +1776,21 @@ function renderCorridorMap() {
     )
     .join('');
 
-  const stationsMarkup = corridorModel.stations
+  const stationsMarkup = model.stations
     .map((station) => {
-      const labelY = station.y - 22;
+      const labelY = station.y - (station.isHub ? 36 : 30);
       const trunc =
-        station.label.length > 28 ? `${station.label.slice(0, 26)}…` : station.label;
+        station.label.length > 32 ? `${station.label.slice(0, 30)}…` : station.label;
       const locked = station.status === 'locked';
       const classes = [
         'corridor-station',
         locked ? 'is-locked' : '',
-        station.isNext ? 'is-next' : ''
+        station.isNext ? 'is-next' : '',
+        station.isHub ? 'is-hub' : ''
       ]
         .filter(Boolean)
         .join(' ');
+      const r = station.isHub ? 18 : 11;
       return `
       <g class="${classes}"
          data-station-id="${escapeXml(station.id)}"
@@ -958,8 +1798,8 @@ function renderCorridorMap() {
          role="button"
          aria-label="${escapeXml(station.label)} — ${escapeXml(station.sub)}"
          aria-disabled="${locked ? 'true' : 'false'}">
-        <circle class="station-ring" cx="${station.x}" cy="${station.y}" r="16" fill="transparent" stroke="transparent"></circle>
-        <circle class="station-disk" cx="${station.x}" cy="${station.y}" r="11" fill="${
+        <circle class="station-ring" cx="${station.x}" cy="${station.y}" r="${r + 6}" fill="transparent" stroke="transparent"></circle>
+        <circle class="station-disk" cx="${station.x}" cy="${station.y}" r="${r}" fill="${
           locked ? '#B9AE9F' : station.color
         }"></circle>
         ${
@@ -974,42 +1814,96 @@ function renderCorridorMap() {
     })
     .join('');
 
+  const vb = String(model.viewBox || '0 0 1200 1000')
+    .split(/\s+/)
+    .map(Number);
+  const [vbX, vbY, vbW, vbH] = [
+    Number.isFinite(vb[0]) ? vb[0] : 0,
+    Number.isFinite(vb[1]) ? vb[1] : 0,
+    Number.isFinite(vb[2]) ? vb[2] : 1200,
+    Number.isFinite(vb[3]) ? vb[3] : 1000
+  ];
   svg.innerHTML = `
-    <rect x="0" y="0" width="1000" height="640" fill="transparent"></rect>
+    <rect x="${vbX}" y="${vbY}" width="${vbW}" height="${vbH}" fill="transparent"></rect>
     ${routesMarkup}
     ${stationsMarkup}
   `;
 
   svg.querySelectorAll('.corridor-station').forEach((node) => {
     const id = node.dataset.stationId;
-    node.addEventListener('click', () => {
-      const station = corridorModel.stations.find((s) => s.id === id);
-      selectCorridorStation(id);
-      if (!station || station.action === 'locked') return;
-      if (station.kind === 'action' || station.isNext) activateSelectedStation();
+    node.addEventListener('click', (e) => {
+      e.stopPropagation();
+      selectCorridorStation(id, { svgRoot: svg });
     });
-    node.addEventListener('dblclick', () => {
-      selectCorridorStation(id);
+    node.addEventListener('dblclick', (e) => {
+      e.stopPropagation();
+      selectCorridorStation(id, { svgRoot: svg });
       activateSelectedStation();
     });
     node.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
-        selectCorridorStation(id);
+        selectCorridorStation(id, { svgRoot: svg });
         activateSelectedStation();
       }
     });
   });
+}
+
+function renderHubMap(which = 'overview') {
+  ensureProfileShape();
+  corridorModel = buildCorridorMap({
+    roadmaps: currentUser?.roadmaps || [],
+    activeRoadmapId: currentUser?.activeRoadmapId || null,
+    genres: currentUser?.genres || [],
+    canGenerate: !!currentUser?.skillLevel
+  });
+
+  if (which === 'overview' || which === 'both') {
+    const legend = document.getElementById('corridor-legend');
+    if (legend) {
+      legend.innerHTML = (corridorModel.legend || [])
+        .map(
+          (item) => `
+      <span class="legend-item">
+        <span class="swatch" style="background:${item.color}"></span>
+        ${escapeXml(item.label)}
+      </span>`
+        )
+        .join('');
+    }
+    const courseLabel = document.getElementById('overview-course-label');
+    if (courseLabel) {
+      courseLabel.textContent = corridorModel.courseTitle || 'Central Station';
+    }
+    paintHubSvg(document.getElementById('corridor-map-svg'), corridorModel);
+    syncMapBaseFromModel('overview');
+    bindMapPanZoom('overview');
+    applyMapTransform('overview');
+  }
+
+  if (which === 'roadmap' || which === 'both') {
+    paintHubSvg(document.getElementById('roadmap-map-svg'), corridorModel);
+    syncMapBaseFromModel('roadmap');
+    bindMapPanZoom('roadmap');
+    applyMapTransform('roadmap');
+  }
 
   const preferred =
     (corridorModel.next &&
       corridorModel.stations.find(
-        (s) => s.phaseId === corridorModel.next.phaseId && s.lessonId === corridorModel.next.lessonId
+        (s) =>
+          s.roadmapId === corridorModel.next.roadmapId &&
+          s.phaseId === corridorModel.next.phaseId
       )?.id) ||
-    corridorModel.stations.find((s) => s.action !== 'locked')?.id ||
+    corridorModel.stations.find((s) => s.isHub)?.id ||
     corridorModel.stations[0]?.id ||
     null;
-  selectCorridorStation(preferred, { silent: true });
+  selectCorridorStation(preferred, { silent: true, syncList: false });
+}
+
+function renderCorridorMap() {
+  renderHubMap('overview');
 }
 
 function renderDashboard() {
@@ -1042,15 +1936,16 @@ function renderDashboard() {
       .join('');
   } else {
     scans.innerHTML =
-      '<li class="text-sm text-app-muted">No scans yet — library uploads land in spec 002.</li>';
+      '<li class="text-sm text-app-muted">No sheets yet.</li>';
   }
 
   const activity = document.getElementById('recent-activity');
+  const activityPanel = document.getElementById('overview-activity-panel');
+  const events = (currentUser.practiceHistory || []).slice(-8).reverse();
   if (activity) {
-    const events = (currentUser.practiceHistory || []).slice(-8).reverse();
     if (!events.length) {
       activity.innerHTML =
-        '<li class="text-sm text-app-muted">No practice logged yet. Complete a lesson or drill to see it here.</li>';
+        '<li class="text-sm text-app-muted">No practice logged yet.</li>';
     } else {
       activity.innerHTML = events
         .map((e) => {
@@ -1069,23 +1964,69 @@ function renderDashboard() {
     }
   }
 
+  const libraryPanel = document.getElementById('overview-library-panel');
+  if (libraryPanel) {
+    libraryPanel.hidden = !(currentUser.library && currentUser.library.length);
+  }
+  const strip = document.getElementById('overview-strip');
+  if (strip) {
+    strip.classList.toggle('is-sparse', !events.length);
+  }
+  if (activityPanel) {
+    activityPanel.hidden = false;
+  }
+
   const nextTitle = document.getElementById('dashboard-next-title');
   const nextSub = document.getElementById('dashboard-next-sub');
   const nextBtnLabel = document.getElementById('dashboard-next-btn-label');
-  const found = currentUser.roadmap ? findNextLesson(currentUser.roadmap) : null;
+  const secondaryBtn = document.getElementById('dashboard-secondary-btn');
+  const headline = document.getElementById('overview-headline');
+  const statusText = document.getElementById('overview-status-text');
+  const quickDrills = document.querySelectorAll('.overview-quick-drill');
+  const active = getActiveRoadmap(currentUser);
+  const found = active ? findNextLesson(active) : null;
+  const skillDone = !!currentUser.skillCheckDone;
 
   if (found) {
+    if (headline) headline.textContent = 'Practice continues';
     nextTitle.textContent = found.lesson.title;
-    nextSub.textContent = `Next on the corridor: ${found.lesson.title} (${found.lesson.duration}).`;
+    nextSub.textContent = `Next station: ${found.lesson.title} (${found.lesson.duration}).`;
     nextBtnLabel.textContent = 'Resume Practice';
-  } else if (currentUser.roadmap) {
-    nextTitle.textContent = 'Roadmap complete';
-    nextSub.textContent = `${currentUser.roadmap.title} is complete. Generate a new course when you are ready.`;
+    if (secondaryBtn) secondaryBtn.hidden = false;
+    if (statusText) statusText.textContent = 'Ready to practice';
+    quickDrills.forEach((el) => {
+      el.hidden = false;
+    });
+  } else if (active) {
+    if (headline) headline.textContent = 'Practice continues';
+    nextTitle.textContent = 'Line complete';
+    nextSub.textContent = `${active.title} is complete. Start another line when you are ready.`;
     nextBtnLabel.textContent = 'View Roadmap';
+    if (secondaryBtn) secondaryBtn.hidden = true;
+    if (statusText) statusText.textContent = 'Line complete';
+    quickDrills.forEach((el) => {
+      el.hidden = false;
+    });
+  } else if (!skillDone) {
+    if (headline) headline.textContent = 'Start your corridor';
+    nextTitle.textContent = 'Skill check';
+    nextSub.textContent = 'A short placement check sets your starting skill, then you can build your first line.';
+    nextBtnLabel.textContent = 'Continue skill check';
+    if (secondaryBtn) secondaryBtn.hidden = true;
+    if (statusText) statusText.textContent = 'Placement needed';
+    quickDrills.forEach((el) => {
+      el.hidden = true;
+    });
   } else {
-    nextTitle.textContent = 'Generate a roadmap';
-    nextSub.textContent = 'Set skill and genres, then build a course — stations appear on the map.';
-    nextBtnLabel.textContent = 'Open Roadmap';
+    if (headline) headline.textContent = 'Build your first line';
+    nextTitle.textContent = 'No line yet';
+    nextSub.textContent = 'Generate a learning line from Central Station so your next station appears here.';
+    nextBtnLabel.textContent = 'Build your first line';
+    if (secondaryBtn) secondaryBtn.hidden = true;
+    if (statusText) statusText.textContent = 'Waiting for a line';
+    quickDrills.forEach((el) => {
+      el.hidden = true;
+    });
   }
 
   updateLocalClock();
@@ -1100,6 +2041,10 @@ function renderPreferences() {
     input.checked = currentUser.genres.includes(input.value);
   });
   document.getElementById('pref-ai').checked = !!currentUser.preferences.continuousAiAdaptation;
+  const prefAssistant = document.getElementById('pref-assistant');
+  if (prefAssistant) {
+    prefAssistant.checked = currentUser.preferences.assistantEnabled !== false;
+  }
   document.getElementById('pref-cloud').checked = !!currentUser.preferences.cloudSync;
   document
     .getElementById('cloud-tools')
@@ -1118,51 +2063,256 @@ function renderPreferences() {
   }
 }
 
-function renderLibrary() {
-  const list = document.getElementById('library-list');
-  if (!currentUser.library?.length) {
-    list.innerHTML =
-      '<li class="p-4 text-sm text-app-muted">Empty — waiting on library work (spec 002).</li>';
-    document.getElementById('library-detail-title').textContent = 'No file selected';
+function renderChordFinder() {
+  const rootsEl = document.getElementById('chord-finder-roots');
+  const qualsEl = document.getElementById('chord-finder-qualities');
+  if (!rootsEl || !qualsEl) return;
+
+  const info = getChordInfo(finderRoot, finderQuality);
+  const popularOnly = finderQualityFilter === 'popular';
+  const groups = listQualityGroups({ popularOnly });
+  if (!groups.some((g) => g.qualities.some((q) => q.id === finderQuality))) {
+    finderQuality = groups[0]?.qualities[0]?.id || 'major';
+  }
+
+  rootsEl.innerHTML = CHORD_ROOTS.map(
+    (root) => `
+    <button type="button" class="chord-finder-chip${root === finderRoot ? ' is-active is-root' : ''}"
+            onclick="setFinderRoot('${root}')">${root}</button>`
+  ).join('');
+
+  qualsEl.innerHTML = groups
+    .map(
+      (group) => `
+      <div class="chord-finder-family">
+        <p class="chord-finder-family__label">${group.family}</p>
+        <div class="chord-finder-qualities">
+          ${group.qualities
+            .map(
+              (q) => `
+            <button type="button" class="chord-finder-chip${q.id === finderQuality ? ' is-active is-quality' : ''}"
+                    onclick="setFinderQuality('${q.id}')">${q.label}</button>`
+            )
+            .join('')}
+        </div>
+      </div>`
+    )
+    .join('');
+
+  document.getElementById('chord-finder-popular')?.classList.toggle('is-active', popularOnly);
+  document.getElementById('chord-finder-all')?.classList.toggle('is-active', !popularOnly);
+
+  const variations = listVariations(finderRoot, finderQuality);
+  if (finderVariation >= variations.length) finderVariation = 0;
+  const page = Math.floor(finderVariation / FINDER_PAGE_SIZE);
+  const pageStart = page * FINDER_PAGE_SIZE;
+  const pageVoicings = variations.slice(pageStart, pageStart + FINDER_PAGE_SIZE);
+  const voicing =
+    variations[finderVariation] || lookupChord(chordSymbolFor(finderRoot, finderQuality));
+
+  const title = document.getElementById('chord-finder-title');
+  if (title) title.textContent = info.title;
+
+  const infoEl = document.getElementById('chord-finder-info');
+  if (infoEl) {
+    const aliases = info.aliases.length ? info.aliases.join(', ') : '—';
+    infoEl.innerHTML = `
+      <div><dt>Name</dt><dd>${info.name}</dd></div>
+      <div><dt>Symbols</dt><dd>${aliases}</dd></div>
+      <div><dt>Steps</dt><dd>${info.steps}</dd></div>
+      <div><dt>Notes</dt><dd class="chord-finder-notes">${info.notesText}</dd></div>
+    `;
+  }
+
+  const diagram = document.getElementById('chord-finder-diagram');
+  const grid = document.getElementById('chord-finder-grid');
+  const showDiagrams = finderView === 'diagrams';
+  document.getElementById('chord-finder-view-single')?.classList.toggle('is-active', !showDiagrams);
+  document.getElementById('chord-finder-view-diagrams')?.classList.toggle('is-active', showDiagrams);
+  const notesBtn = document.getElementById('chord-finder-notes-btn');
+  if (notesBtn) {
+    notesBtn.textContent = finderShowNoteLabels ? 'Show fingers on dots' : 'Show notes on dots';
+    notesBtn.classList.toggle('is-active', finderShowNoteLabels);
+  }
+
+  if (diagram) {
+    diagram.classList.toggle('hidden', showDiagrams);
+    if (!showDiagrams) {
+      diagram.innerHTML = renderChordDiagramHtml(voicing, {
+        size: 'lg',
+        active: true,
+        showNotes: finderShowNoteLabels,
+        label: false
+      });
+    }
+  }
+
+  if (grid) {
+    grid.classList.toggle('hidden', !showDiagrams);
+    if (showDiagrams) {
+      grid.innerHTML = pageVoicings
+        .map((v, offset) => {
+          const i = pageStart + offset;
+          return `
+          <button type="button" class="chord-finder-grid__item${i === finderVariation ? ' is-active' : ''}"
+                  onclick="setFinderVariation(${i})">
+            ${renderChordDiagramHtml(v, {
+              size: 'sm',
+              active: i === finderVariation,
+              showNotes: finderShowNoteLabels,
+              label: `#${i + 1}`
+            })}
+          </button>`;
+        })
+        .join('');
+    }
+  }
+
+  const varsEl = document.getElementById('chord-finder-variations');
+  if (varsEl) {
+    varsEl.innerHTML = variations
+      .map(
+        (v, i) => `
+      <button type="button" class="chord-finder-chip${i === finderVariation ? ' is-active' : ''}"
+              onclick="setFinderVariation(${i})" title="${(v.notesText || '').replace(/"/g, '')}">${i + 1}</button>`
+      )
+      .join('');
+  }
+
+  const status = document.getElementById('chord-finder-status');
+  if (status) {
+    status.textContent = `${variations.length} position${variations.length === 1 ? '' : 's'} · sounding ${info.notesText}`;
+  }
+
+  renderChordBankList();
+}
+
+function renderChordBankList() {
+  const list = document.getElementById('chord-bank-list');
+  const count = document.getElementById('chord-bank-count');
+  const bank = currentUser?.chordBank || [];
+  if (count) count.textContent = String(bank.length);
+  if (!list) return;
+  if (!bank.length) {
+    list.innerHTML = '<li class="text-sm text-app-muted">Empty — add shapes from the finder.</li>';
     return;
   }
+  list.innerHTML = bank
+    .map((entry) => {
+      const symbol = entry.symbol || entry.normalized || entry;
+      return `<li><button type="button" class="chord-finder-chip" onclick="practiceBankChord('${String(symbol).replace(/'/g, "\\'")}')">${symbol}</button></li>`;
+    })
+    .join('');
+}
+
+function setFinderRoot(root) {
+  finderRoot = root;
+  finderVariation = 0;
+  renderChordFinder();
+}
+
+function setFinderQuality(quality) {
+  finderQuality = quality;
+  finderVariation = 0;
+  renderChordFinder();
+}
+
+function setFinderVariation(index) {
+  finderVariation = Number(index) || 0;
+  renderChordFinder();
+}
+
+function setChordFinderView(view) {
+  finderView = view === 'single' ? 'single' : 'diagrams';
+  renderChordFinder();
+}
+
+function toggleFinderNoteLabels() {
+  finderShowNoteLabels = !finderShowNoteLabels;
+  renderChordFinder();
+}
+
+function setFinderQualityFilter(mode) {
+  finderQualityFilter = mode === 'all' ? 'all' : 'popular';
+  renderChordFinder();
+}
+
+function practiceFinderChord() {
+  const symbol = chordSymbolFor(finderRoot, finderQuality);
+  openPractice('chord', { chords: [symbol], bpm: 80 });
+}
+
+function practiceBankChord(symbol) {
+  openPractice('chord', { chords: [symbol], bpm: 80 });
+}
+
+function addFinderChordToBank() {
+  if (!currentUser) return;
+  ensureProfileShape();
+  const symbol = chordSymbolFor(finderRoot, finderQuality);
+  const result = upsertChordBankEntry(currentUser.chordBank || [], symbol);
+  currentUser.chordBank = result.bank;
+  persistCurrentUser();
+  const status = document.getElementById('chord-finder-status');
+  if (status) {
+    status.textContent = result.created
+      ? `${symbol} added to your chord bank.`
+      : `${symbol} is already in your chord bank.`;
+  }
+  renderChordBankList();
+  const stat = document.getElementById('stat-chords');
+  if (stat) stat.textContent = String((currentUser.chordBank || []).length);
+}
+
+function renderLibrary() {
+  renderChordFinder();
+  const list = document.getElementById('library-list');
+  if (!list || !currentUser) return;
+  if (!currentUser.library?.length) {
+    list.innerHTML = '';
+    return;
+  }
+  list.classList.remove('hidden');
   list.innerHTML = currentUser.library
     .map((item) => {
-      const name = (item.name || item.title || item).toString().replace(/'/g, "\\'");
-      return `
-      <li class="p-4 hover:bg-[#1A1A1A] cursor-pointer flex items-center justify-between transition-colors" onclick="document.getElementById('library-detail-title').textContent='${name}'">
-        <div class="flex items-center">
-          <i data-lucide="file-text" class="w-5 h-5 text-app-muted mr-3"></i>
-          <span class="font-medium text-sm">${item.name || item.title || item}</span>
-        </div>
-      </li>
-    `;
+      const name = item.name || item.title || item;
+      return `<li class="p-2 text-sm">${name}</li>`;
     })
     .join('');
 }
 
 function renderAll() {
   if (!currentUser) return;
-  if (currentUser.roadmap) refreshRoadmapAvailability(currentUser.roadmap);
+  ensureProfileShape();
+  (currentUser.roadmaps || []).forEach((rm) => refreshRoadmapAvailability(rm));
+  currentUser.roadmap = getActiveRoadmap(currentUser);
   renderSidebar();
   renderDashboard();
   renderPreferences();
   renderRoadmap();
   renderLibrary();
+  syncAssistantVisibility();
   lucide.createIcons();
 }
 
 function switchView(viewId) {
   if (viewId !== 'lesson') stopLessonTimer();
+  if (viewId !== 'practice') stopPracticeRun();
 
   document.querySelectorAll('.view-section').forEach((el) => el.classList.add('hidden'));
   const targetView = document.getElementById(viewId);
   if (targetView) targetView.classList.remove('hidden');
 
+  const shell = document.getElementById('app-shell');
   const shellRail = document.getElementById('shell-rail');
   const main = document.querySelector('#app-shell > main');
-  if (shellRail) shellRail.classList.remove('hidden');
-  if (main) main.classList.toggle('p-8', viewId !== 'dashboard');
+  const lessonFocus = viewId === 'lesson';
+  shell?.classList.toggle('lesson-focus-mode', lessonFocus);
+  if (shellRail) shellRail.classList.toggle('hidden', lessonFocus);
+  if (main) {
+    main.classList.toggle('p-8', viewId !== 'dashboard' && !lessonFocus);
+    main.classList.toggle('lesson-focus-main', lessonFocus);
+  }
 
   document.querySelectorAll('#shell-rail .nav-link').forEach((el) => {
     el.classList.remove('text-app-accent', 'bg-app-field', 'is-active');
@@ -1177,7 +2327,9 @@ function switchView(viewId) {
   }
 
   if (viewId === 'practice') refreshPracticeSession();
-  if (viewId === 'dashboard') renderCorridorMap();
+  if (viewId === 'library') renderLibrary();
+  if (viewId === 'dashboard') renderHubMap('overview');
+  if (viewId === 'roadmap') renderRoadmap({ preserveSelection: selectedStationId });
   lucide.createIcons();
 }
 
@@ -1185,6 +2337,18 @@ document.getElementById('pref-cloud').addEventListener('change', () => {
   document
     .getElementById('cloud-tools')
     .classList.toggle('hidden', !document.getElementById('pref-cloud').checked);
+});
+
+document.getElementById('pref-assistant')?.addEventListener('change', () => {
+  if (!currentUser) return;
+  currentUser.preferences.assistantEnabled = document.getElementById('pref-assistant').checked;
+  persistCurrentUser();
+  syncAssistantVisibility();
+});
+
+document.getElementById('practice-difficulty')?.addEventListener('change', () => {
+  stopPracticeRun();
+  practiceChordOverride = null;
 });
 
 document.addEventListener('keydown', (event) => {
@@ -1195,6 +2359,11 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
     if (activeDialogId === 'skill-check-modal') {
       event.preventDefault();
+      return;
+    }
+    if (activeDialogId === 'roadmap-intake-modal') {
+      event.preventDefault();
+      closeRoadmapIntake();
       return;
     }
     if (activeDialogId === 'auth-gate') {
@@ -1249,14 +2418,22 @@ Object.assign(window, {
   rerunSkillCheck,
   savePreferences,
   generateRoadmap,
+  closeRoadmapIntake,
+  confirmRoadmapIntake,
+  selectRoadmapLine,
+  deleteRoadmapLine,
   openLesson,
   openNextLesson,
+  resumePrimaryAction,
+  closeSkillCheck,
   completeCurrentLesson,
   toggleLessonStep,
   lessonCompleteStep,
   lessonPrevStep,
   toggleLessonTimer,
   onLessonBpmChange,
+  openPracticeFromLesson,
+  onPracticeBpmChange,
   regenerateLearningPrompt,
   resetLearningPrompt,
   setPracticeMode,
@@ -1264,10 +2441,26 @@ Object.assign(window, {
   refreshPracticeSession,
   openPractice,
   logCurrentPractice,
+  togglePracticeRun,
+  completePracticeSession,
+  setFinderRoot,
+  setFinderQuality,
+  setFinderVariation,
+  setChordFinderView,
+  toggleFinderNoteLabels,
+  setFinderQualityFilter,
+  practiceFinderChord,
+  practiceBankChord,
+  addFinderChordToBank,
   exportProfile,
   importProfile,
   switchView,
-  activateSelectedStation
+  activateSelectedStation,
+  zoomHubMap,
+  resetHubMapView,
+  toggleAssistantPanel,
+  sendAssistantMessage,
+  clearAssistantChat
 });
 
 Object.defineProperty(window, 'skillCheckChoice', {

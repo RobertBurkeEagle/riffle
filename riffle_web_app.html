@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Riffle - Professional Guitar Learning</title>
+    <title>Riffle — practice continues</title>
     <script src="vendor/tailwindcss.js"></script>
     <script>
         tailwind.config = {
@@ -37,7 +37,7 @@
         }
     </script>
     <script src="vendor/lucide.min.js"></script>
-    <link rel="stylesheet" href="css/corridor.css?v=hearth-map1">
+    <link rel="stylesheet" href="css/corridor.css?v=assistant1">
     <style>
         input[type=number]::-webkit-inner-spin-button,
         input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
@@ -58,8 +58,8 @@
           border-color: #3F6F66;
         }
         .text-alert { color: #A65D4E; }
-        .text-path-green { color: #5A7A4E; }
-        .border-path-green { border-color: #5A7A4E; }
+        .text-path-green { color: #4A6840; }
+        .border-path-green { border-color: #4A6840; }
         .bg-app-field { background-color: #EBE4D8; }
         .hover\:bg-app-field:hover { background-color: #EBE4D8; }
         .skill-choice {
@@ -92,7 +92,7 @@
                 <i data-lucide="guitar" class="text-app-accent w-7 h-7 mr-3" aria-hidden="true"></i>
                 <h1 id="auth-title" class="font-serif font-bold text-2xl tracking-tightest">Riffle</h1>
             </div>
-            <p class="text-app-muted text-sm mb-6">Local profiles for now. Real auth and cloud sync come later.</p>
+            <p class="text-app-muted text-sm mb-6">Local profiles on this device. Guest progress stays here only — create a profile for a named local account. Cloud sync comes later.</p>
 
             <div class="flex gap-2 mb-6 border-b border-app-border pb-1" role="tablist" aria-label="Account">
                 <button type="button" id="auth-tab-signin" role="tab" aria-selected="true" aria-controls="auth-form" onclick="setAuthTab('signin')" class="px-3 py-2 text-sm font-medium text-app-accent border-b-2 border-app-accent -mb-px">Sign in</button>
@@ -113,7 +113,7 @@
                     <input id="auth-password" type="password" required minlength="4" autocomplete="current-password" class="field-input w-full border border-app-border rounded-md px-3 py-2.5 text-sm" placeholder="At least 4 characters">
                 </div>
                 <p id="auth-error" class="text-sm text-alert hidden" role="alert"></p>
-                <button type="submit" id="auth-submit" class="w-full bg-app-accent hover:bg-app-accentHover text-white px-4 py-2.5 rounded-md font-medium transition-colors">Sign in</button>
+                <button type="submit" id="auth-submit" class="btn-primary w-full">Sign in</button>
             </form>
 
             <div class="my-5 flex items-center gap-3 text-xs text-app-muted">
@@ -121,19 +121,47 @@
                 <span>or</span>
                 <div class="flex-1 h-px bg-app-border"></div>
             </div>
-            <button type="button" onclick="continueAsGuest()" class="w-full border border-app-border hover:bg-app-field text-app-text px-4 py-2.5 rounded-md font-medium transition-colors">Continue as guest</button>
+            <button type="button" onclick="continueAsGuest()" class="btn-secondary w-full">Continue as guest</button>
+            <p class="text-xs text-app-muted mt-3 text-center">Guest sessions stay on this browser. Clearing site data removes them.</p>
         </div>
     </div>
 
-    <!-- Skill Check Modal -->
+    <!-- Skill Check + Intake Wizard -->
     <div id="skill-check-modal" class="fixed inset-0 z-40 flex items-center justify-center p-6 hidden" role="dialog" aria-modal="true" aria-labelledby="skill-check-title" hidden>
         <div class="w-full max-w-lg bg-app-card border border-app-border rounded-lg p-8">
-            <h2 id="skill-check-title" class="font-serif text-2xl font-semibold tracking-tightest mb-2">Quick skill check</h2>
-            <p class="text-app-muted text-sm mb-6">A few questions so your roadmap starts at the right level.</p>
+            <h2 id="skill-check-title" class="font-serif text-2xl font-semibold tracking-tightest mb-2">Getting to know your playing</h2>
+            <p id="skill-check-lead" class="text-app-muted text-sm mb-6">Technique questions first, then music interests so we can place you accurately.</p>
             <div id="skill-check-steps" class="space-y-4"></div>
-            <div class="mt-6 flex justify-between items-center">
-                <p id="skill-check-progress" class="text-xs text-app-muted">Question 1 of 3</p>
-                <button type="button" id="skill-check-next" onclick="advanceSkillCheck()" class="bg-app-accent hover:bg-app-accentHover text-white px-5 py-2.5 rounded-md font-medium transition-colors">Next</button>
+            <div class="mt-6 flex justify-between items-center gap-3">
+                <button type="button" onclick="closeSkillCheck()" class="btn-secondary">Not now</button>
+                <p id="skill-check-progress" class="text-xs text-app-muted flex-1 text-center">Step 1</p>
+                <button type="button" id="skill-check-next" onclick="advanceSkillCheck()" class="btn-primary">Next</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Roadmap generation interview -->
+    <div id="roadmap-intake-modal" class="fixed inset-0 z-40 flex items-center justify-center p-6 hidden" role="dialog" aria-modal="true" aria-labelledby="roadmap-intake-title" hidden>
+        <div class="w-full max-w-lg bg-app-card border border-app-border rounded-lg p-8">
+            <h2 id="roadmap-intake-title" class="font-serif text-2xl font-semibold tracking-tightest mb-2">New learning line</h2>
+            <p class="text-app-muted text-sm mb-6">Tell us what this path should aim at — music, songs you know, and technique vs repertoire.</p>
+            <div class="space-y-5">
+                <div>
+                    <p class="text-xs text-app-muted uppercase tracking-wider mb-2">Music interests</p>
+                    <div id="intake-genre-options" class="flex flex-wrap gap-2"></div>
+                </div>
+                <div>
+                    <label class="block text-xs text-app-muted uppercase tracking-wider mb-2" for="intake-songs">Songs you can play (or want to)</label>
+                    <textarea id="intake-songs" rows="3" class="field-input w-full border border-app-border rounded-md px-3 py-2.5 text-sm" placeholder="One per line or comma-separated"></textarea>
+                </div>
+                <div>
+                    <p class="text-xs text-app-muted uppercase tracking-wider mb-2">What matters more?</p>
+                    <div id="intake-focus-options" class="space-y-2"></div>
+                </div>
+            </div>
+            <div class="mt-6 flex justify-end gap-3">
+                <button type="button" onclick="closeRoadmapIntake()" class="btn-secondary">Cancel</button>
+                <button type="button" onclick="confirmRoadmapIntake()" class="btn-primary">Generate line</button>
             </div>
         </div>
     </div>
@@ -156,13 +184,13 @@
                 <i data-lucide="map" class="w-5 h-5 mr-3"></i>Roadmap
             </button>
             <button id="nav-library" onclick="switchView('library')" class="nav-link w-full flex items-center px-3 py-2.5 text-sm font-medium rounded-md text-app-muted hover:text-app-text hover:bg-app-field">
-                <i data-lucide="library" class="w-5 h-5 mr-3"></i>Library
+                <i data-lucide="library" class="w-5 h-5 mr-3"></i>Chords
             </button>
             <button id="nav-practice" onclick="switchView('practice')" class="nav-link w-full flex items-center px-3 py-2.5 text-sm font-medium rounded-md text-app-muted hover:text-app-text hover:bg-app-field">
                 <i data-lucide="music" class="w-5 h-5 mr-3"></i>Practice Room
             </button>
         </nav>
-        <div class="p-4 border-t border-app-border">
+        <div class="shell-rail-footer p-4 border-t border-app-border">
             <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center min-w-0">
                     <div class="w-8 h-8 rounded-full bg-app-border flex items-center justify-center text-app-muted flex-shrink-0">
@@ -181,41 +209,54 @@
     </aside>
 
     <main class="flex-1 overflow-y-auto relative">
-        
+        <div id="guest-persistence-banner" class="guest-persistence-banner" hidden>
+            <p><strong>Guest · local only.</strong> Progress stays on this device.</p>
+            <button type="button" onclick="signOut()" class="guest-persistence-action">Create profile</button>
+        </div>
+
         <!-- Dashboard / first viewport -->
         <section id="dashboard" class="view-section corridor-overview" aria-label="Overview">
             <header class="overview-hero">
                 <div class="overview-hero-copy">
-                    <h2 class="overview-headline">Practice continues</h2>
+                    <h2 class="overview-headline" id="overview-headline">Practice continues</h2>
                     <p class="overview-course" id="overview-course-label">Your learning corridor</p>
                     <p class="overview-sub" id="dashboard-next-sub">Your next station is on the corridor — resume or open the roadmap.</p>
                     <div class="overview-ctas">
-                        <button id="dashboard-next-btn" type="button" onclick="openNextLesson()" class="btn-primary btn-hero">
+                        <button id="dashboard-next-btn" type="button" onclick="resumePrimaryAction()" class="btn-primary btn-hero">
                             <span id="dashboard-next-btn-label">Resume Practice</span>
                             <i data-lucide="arrow-right" class="w-4 h-4" aria-hidden="true"></i>
                         </button>
-                        <button type="button" onclick="switchView('roadmap')" class="btn-secondary btn-hero">View Roadmap</button>
+                        <button type="button" id="dashboard-secondary-btn" onclick="switchView('roadmap')" class="btn-secondary btn-hero" hidden>View Roadmap</button>
                     </div>
-                    <ul class="overview-quick">
+                    <ul class="overview-quick" id="overview-quick">
                         <li><span id="dashboard-next-title">Generate a roadmap</span></li>
-                        <li><button type="button" onclick="openPractice('strum')">Strumming drill</button><span>10 min</span></li>
-                        <li><button type="button" onclick="openPractice('chord')">Chord transitions</button><span>10 min</span></li>
+                        <li class="overview-quick-drill"><button type="button" onclick="openPractice('strum')">Strumming drill</button><span>10 min</span></li>
+                        <li class="overview-quick-drill"><button type="button" onclick="openPractice('chord')">Chord transitions</button><span>10 min</span></li>
                     </ul>
                     <span id="dashboard-welcome" class="sr-only">Guest Player</span>
                 </div>
                 <div class="overview-status">
                     <p class="status-clock" id="local-clock">—</p>
                     <p class="status-kicker">Local time</p>
-                    <p class="status-line"><span class="ok" aria-hidden="true"></span> Ready to practice</p>
+                    <p class="status-line" id="overview-status-line"><span class="ok" aria-hidden="true"></span> <span id="overview-status-text">Ready to practice</span></p>
                 </div>
             </header>
 
             <div class="overview-map-shell">
                 <div class="map-legend" id="corridor-legend" aria-label="Course lines"></div>
                 <div class="corridor-map-stage" id="corridor-map-stage">
-                    <svg id="corridor-map-svg" class="corridor-map-svg" viewBox="0 0 1000 640" role="img" aria-labelledby="corridor-map-title corridor-map-desc"></svg>
-                    <h3 id="corridor-map-title" class="sr-only">Interactive learning corridor</h3>
-                    <p id="corridor-map-desc" class="sr-only">Routes are course phases. Stations are lessons. Select an open station to practice.</p>
+                    <div class="map-viewport" id="map-viewport">
+                        <div class="map-canvas" id="map-canvas">
+                            <svg id="corridor-map-svg" class="corridor-map-svg" viewBox="0 0 1100 900" role="img" aria-labelledby="corridor-map-title corridor-map-desc"></svg>
+                        </div>
+                    </div>
+                    <div class="map-zoom-controls" role="group" aria-label="Map zoom">
+                        <button type="button" onclick="zoomHubMap(1.15)" aria-label="Zoom in">+</button>
+                        <button type="button" onclick="zoomHubMap(1/1.15)" aria-label="Zoom out">−</button>
+                        <button type="button" onclick="resetHubMapView()" aria-label="Reset view" class="map-reset">Reset</button>
+                    </div>
+                    <h3 id="corridor-map-title" class="sr-only">Central Station learning map</h3>
+                    <p id="corridor-map-desc" class="sr-only">Rail lines are roadmaps. Stations are roadmap sections. Drag to pan, scroll to zoom, click a station to practice.</p>
                 </div>
                 <aside class="map-callout panel" aria-live="polite">
                     <p class="callout-label" id="map-callout-label">Selected station</p>
@@ -225,25 +266,20 @@
                 </aside>
             </div>
 
-            <div class="overview-strip">
-                <div class="panel panel-dense">
+            <div class="overview-strip" id="overview-strip">
+                <div class="panel panel-dense" id="overview-activity-panel">
                     <h3>Recent practice</h3>
                     <ul id="recent-activity" class="dense-list"></ul>
                 </div>
-                <div class="panel panel-dense">
-                    <h3>Practice notes</h3>
-                    <p class="note-row"><span class="warn" aria-hidden="true"><i data-lucide="triangle-alert"></i></span> Keep sessions short for continuity.</p>
-                    <p class="note-row"><span class="warn amber" aria-hidden="true"><i data-lucide="triangle-alert"></i></span> Mic play-along is optional later.</p>
-                </div>
-                <div class="panel panel-dense">
+                <div class="panel panel-dense" id="overview-progress-panel">
                     <h3>Progress</h3>
                     <div class="price-row"><span>Skill</span><strong id="stat-skill">—</strong></div>
                     <div class="price-row"><span>Genres</span><strong id="stat-genres">—</strong></div>
                     <div class="price-row"><span>Chords</span><strong id="stat-chords">0</strong></div>
                 </div>
-                <div class="panel panel-dense panel-profile">
-                    <h3>Library</h3>
-                    <p class="profile-lead">Sheet uploads land here when ready.</p>
+                <div class="panel panel-dense panel-profile" id="overview-library-panel" hidden>
+                    <h3>Chord bank</h3>
+                    <p class="profile-lead">Shapes you save from Chord Finder.</p>
                     <button type="button" onclick="switchView('library')" class="card-link">Open library <span aria-hidden="true">→</span></button>
                     <ul id="recent-scans" class="sr-only"></ul>
                 </div>
@@ -327,6 +363,17 @@
 
                     <div class="flex items-center justify-between gap-4">
                         <div>
+                            <h4 id="pref-assistant-label" class="font-medium">Show AI assistant</h4>
+                            <p class="text-sm text-app-muted">Floating chat for guitar questions like “What is Travis picking?”</p>
+                        </div>
+                        <label class="relative inline-flex items-center cursor-pointer">
+                            <input id="pref-assistant" type="checkbox" class="sr-only peer" aria-labelledby="pref-assistant-label">
+                            <span class="w-11 h-6 bg-app-border rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-app-border after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-app-accent peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-app-accent" aria-hidden="true"></span>
+                        </label>
+                    </div>
+
+                    <div class="flex items-center justify-between gap-4">
+                        <div>
                             <h4 id="pref-cloud-label" class="font-medium">Local backup tools</h4>
                             <p class="text-sm text-app-muted">Not multi-device cloud sync. Toggle to reveal export/import for this profile (library, chord bank, roadmap, prefs).</p>
                         </div>
@@ -337,7 +384,7 @@
                     </div>
 
                     <div id="cloud-tools" class="hidden pt-2 border-t border-app-border space-y-3">
-                        <p class="text-sm text-app-muted">Interim path only — real cloud sync is deferred pending infrastructure (Partner B ticket 11).</p>
+                        <p class="text-sm text-app-muted">Export or import a JSON backup of this local profile. Multi-device sync is not available yet.</p>
                         <div class="flex flex-wrap gap-3">
                             <button type="button" onclick="exportProfile()" class="border border-app-border hover:bg-app-field px-4 py-2 rounded-md text-sm font-medium transition-colors">Export JSON</button>
                             <label class="border border-app-border hover:bg-app-field px-4 py-2 rounded-md text-sm font-medium transition-colors cursor-pointer">
@@ -362,7 +409,7 @@
 
                 <div class="flex justify-end gap-3">
                     <p id="prefs-saved" class="text-sm text-path-green self-center hidden" role="status">Saved</p>
-                    <button onclick="savePreferences()" class="bg-app-accent hover:bg-app-accentHover text-white px-6 py-2.5 rounded-md font-medium transition-colors">
+                    <button onclick="savePreferences()" class="btn-primary">
                         Save Preferences
                     </button>
                 </div>
@@ -370,34 +417,62 @@
         </section>
 
         <!-- Roadmap -->
-        <section id="roadmap" class="view-section hidden max-w-4xl mx-auto">
-            <header class="mb-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <section id="roadmap" class="view-section hidden max-w-5xl mx-auto">
+            <header class="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                    <h2 class="font-serif text-3xl font-semibold tracking-tightest">Active Learning Roadmap</h2>
-                    <p id="roadmap-subtitle" class="text-app-muted mt-2">Generate a plan from your skill and genres.</p>
+                    <h2 class="font-serif text-3xl font-semibold tracking-tightest">Learning lines</h2>
+                    <p id="roadmap-subtitle" class="text-app-muted mt-2">Up to 5 railroad paths from Central Station.</p>
                 </div>
-                <button onclick="generateRoadmap()" class="bg-app-accent hover:bg-app-accentHover text-white px-5 py-2.5 rounded-md font-medium transition-colors flex items-center shadow-none">
-                    <i data-lucide="refresh-cw" class="w-4 h-4 mr-2"></i>
-                    Generate New Roadmap
+                <button onclick="generateRoadmap()" class="btn-primary">
+                    <i data-lucide="plus" class="w-4 h-4" aria-hidden="true"></i>
+                    New roadmap
                 </button>
             </header>
 
+            <div id="roadmap-line-switcher" class="flex flex-wrap gap-2 mb-4"></div>
+
+            <div class="roadmap-hub-shell mb-6">
+                <div class="corridor-map-stage roadmap-map-stage" id="roadmap-map-stage">
+                    <div class="map-viewport" id="roadmap-map-viewport">
+                        <div class="map-canvas" id="roadmap-map-canvas">
+                            <svg id="roadmap-map-svg" class="corridor-map-svg" viewBox="0 0 1100 900" role="img" aria-label="Roadmap hub map"></svg>
+                        </div>
+                    </div>
+                    <div class="map-zoom-controls" role="group" aria-label="Roadmap map zoom">
+                        <button type="button" onclick="zoomHubMap(1.15, 'roadmap')" aria-label="Zoom in">+</button>
+                        <button type="button" onclick="zoomHubMap(1/1.15, 'roadmap')" aria-label="Zoom out">−</button>
+                        <button type="button" onclick="resetHubMapView('roadmap')" aria-label="Reset view" class="map-reset">Reset</button>
+                    </div>
+                </div>
+                <div id="roadmap-map-callout" class="roadmap-map-callout mt-3 flex flex-wrap items-center justify-between gap-3 px-1">
+                    <div class="min-w-0">
+                        <p id="roadmap-callout-label" class="text-xs text-app-muted uppercase tracking-wider">Selected station</p>
+                        <p id="roadmap-callout-title" class="font-serif text-xl font-semibold tracking-tightest truncate">—</p>
+                        <p id="roadmap-callout-hint" class="text-sm text-app-muted">Click a station to preview its lessons below.</p>
+                    </div>
+                    <button type="button" id="roadmap-callout-action" onclick="activateSelectedStation()" disabled
+                            class="btn-primary shrink-0">Open lesson</button>
+                </div>
+            </div>
+
             <div id="roadmap-body" class="bg-app-card border border-app-border rounded-lg p-8">
-                <p class="text-app-muted text-sm">No roadmap yet. Set preferences, then generate one.</p>
+                <p class="text-app-muted text-sm">No roadmap yet. Generate a line from Central Station.</p>
             </div>
         </section>
 
         <!-- Lesson Player (guided drill) -->
-        <section id="lesson" class="view-section hidden max-w-3xl mx-auto">
-            <header class="mb-8">
-                <button onclick="switchView('roadmap')" class="text-sm text-app-muted hover:text-app-accent mb-3 inline-flex items-center">
-                    <i data-lucide="arrow-left" class="w-4 h-4 mr-1"></i> Back to roadmap
+        <section id="lesson" class="view-section lesson-focus-view hidden w-full max-w-none mx-auto">
+            <header class="mb-6 flex flex-wrap items-start justify-between gap-4">
+                <div class="min-w-0">
+                    <h2 id="lesson-title" class="font-serif text-3xl md:text-4xl font-semibold tracking-tightest">Lesson</h2>
+                    <p id="lesson-meta" class="text-app-muted mt-2"></p>
+                </div>
+                <button type="button" onclick="switchView('roadmap')" class="btn-secondary inline-flex items-center gap-2 shrink-0">
+                    <i data-lucide="arrow-left" class="w-4 h-4"></i> Back to roadmap
                 </button>
-                <h2 id="lesson-title" class="font-serif text-3xl font-semibold tracking-tightest">Lesson</h2>
-                <p id="lesson-meta" class="text-app-muted mt-2"></p>
             </header>
 
-            <div class="bg-app-card border border-app-border rounded-lg p-6 space-y-6">
+            <div class="bg-app-card border border-app-border rounded-lg p-6 md:p-8 space-y-6">
                 <div class="flex flex-wrap items-center justify-between gap-3">
                     <p id="lesson-step-progress" class="text-sm text-app-muted">Step 1 of 1</p>
                     <div class="flex items-center gap-2">
@@ -420,7 +495,7 @@
 
                 <div class="flex flex-wrap gap-3">
                     <button type="button" onclick="lessonPrevStep()" class="border border-app-border hover:bg-app-field px-4 py-2.5 rounded-md font-medium transition-colors">Previous step</button>
-                    <button type="button" onclick="lessonCompleteStep()" class="flex-1 bg-app-accent hover:bg-app-accentHover text-white px-4 py-2.5 rounded-md font-medium transition-colors">Complete step</button>
+                    <button type="button" onclick="lessonCompleteStep()" class="btn-primary flex-1">Complete step</button>
                 </div>
 
                 <div>
@@ -430,64 +505,77 @@
 
                 <div class="flex flex-col sm:flex-row gap-3">
                     <button id="lesson-mark-complete" onclick="completeCurrentLesson()" disabled
-                            class="flex-1 bg-app-accent hover:bg-app-accentHover text-white px-4 py-2.5 rounded-md font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
+                            class="btn-primary flex-1 disabled:opacity-40 disabled:cursor-not-allowed">
                         Mark lesson complete
-                    </button>
-                    <button type="button" onclick="switchView('practice')" class="flex-1 border border-app-border hover:bg-app-field px-4 py-2.5 rounded-md font-medium transition-colors">
-                        Open Practice Room
                     </button>
                 </div>
             </div>
         </section>
 
-        <!-- Library (Partner A surface — left mostly static) -->
-        <section id="library" class="view-section hidden max-w-6xl mx-auto h-[calc(100vh-8rem)] flex flex-col">
-            <header class="mb-6 flex-shrink-0 flex justify-between items-end">
-                <div>
-                    <h2 class="font-serif text-3xl font-semibold tracking-tightest">Sheet Music Library</h2>
-                    <p class="text-app-muted mt-2">Manage files, scan music, and extract chords.</p>
-                </div>
+        <!-- Chord Finder (+ sheet stub) -->
+        <section id="library" class="view-section hidden max-w-6xl mx-auto">
+            <header class="mb-6">
+                <h2 class="font-serif text-3xl font-semibold tracking-tightest">Chord Finder</h2>
+                <p class="text-app-muted mt-2">Every position and voicing — with the notes that make the chord.</p>
             </header>
 
-            <div class="flex-1 flex flex-col lg:flex-row gap-6 min-h-0">
-                <div class="w-full lg:w-1/3 flex flex-col gap-4">
-                    <div class="library-empty border border-dashed border-app-border rounded-lg p-6 text-center bg-app-field">
-                        <i data-lucide="upload-cloud" class="w-6 h-6 text-app-accent mx-auto mb-3" aria-hidden="true"></i>
-                        <h3 class="font-medium mb-1">Uploads arrive next</h3>
-                        <p class="text-sm text-app-muted">PDF, PNG, and JPG import ships with Partner A. Your profile already has library and chord-bank slots ready.</p>
+            <div class="bg-app-card border border-app-border rounded-lg p-6 space-y-5 mb-6">
+                <div class="chord-finder-stage">
+                    <h3 id="chord-finder-title" class="font-serif text-3xl font-semibold tracking-tightest">C Major</h3>
+                    <dl id="chord-finder-info" class="chord-finder-info"></dl>
+                    <div class="flex flex-wrap gap-2 justify-center">
+                        <button type="button" id="chord-finder-view-single" onclick="setChordFinderView('single')" class="btn-secondary text-sm">Single</button>
+                        <button type="button" id="chord-finder-view-diagrams" onclick="setChordFinderView('diagrams')" class="btn-secondary text-sm">Diagrams</button>
+                        <button type="button" onclick="toggleFinderNoteLabels()" id="chord-finder-notes-btn" class="btn-secondary text-sm">Show notes on dots</button>
+                        <button type="button" onclick="practiceFinderChord()" class="btn-primary text-sm">Practice this chord</button>
+                        <button type="button" onclick="addFinderChordToBank()" class="btn-secondary text-sm">Add to chord bank</button>
                     </div>
-
-                    <div class="bg-app-card border border-app-border rounded-lg p-0 flex-1 overflow-y-auto">
-                        <div class="p-4 border-b border-app-border bg-app-field">
-                            <h3 class="font-medium text-sm text-app-muted uppercase tracking-wider">Practice Repertoire</h3>
-                        </div>
-                        <ul id="library-list" class="divide-y divide-app-border"></ul>
+                    <div id="chord-finder-diagram"></div>
+                    <div id="chord-finder-grid" class="chord-finder-grid hidden"></div>
+                    <div>
+                        <p class="text-xs text-app-muted uppercase tracking-wider mb-2 text-center">Positions</p>
+                        <div id="chord-finder-variations" class="chord-finder-variations" role="group" aria-label="Voicing variations"></div>
                     </div>
+                    <p id="chord-finder-status" class="text-sm text-app-muted text-center"></p>
                 </div>
 
-                <div class="w-full lg:w-2/3 bg-app-card border border-app-border rounded-lg p-6 flex flex-col">
-                    <div class="flex items-center justify-between mb-6 pb-4 border-b border-app-border">
-                        <div class="flex items-center">
-                            <i data-lucide="file-text" class="w-6 h-6 mr-3 text-app-muted" aria-hidden="true"></i>
-                            <h3 id="library-detail-title" class="font-serif text-xl font-medium tracking-tightest">No file selected</h3>
-                        </div>
-                    </div>
+                <div>
+                    <p class="text-xs text-app-muted uppercase tracking-wider mb-2">Root</p>
+                    <div id="chord-finder-roots" class="chord-finder-roots" role="group" aria-label="Chord root"></div>
+                </div>
 
-                    <div class="flex-1 bg-app-field border border-app-border rounded-lg flex items-center justify-center mb-6 overflow-hidden relative p-8">
-                        <div class="text-app-muted flex flex-col items-center text-center max-w-sm">
-                            <i data-lucide="file-music" class="w-12 h-12 mb-3 opacity-60" aria-hidden="true"></i>
-                            <p>Select a sheet from repertoire when uploads are available. Until then, practice from Roadmap and Practice Room.</p>
+                <div>
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                        <p class="text-xs text-app-muted uppercase tracking-wider">Type</p>
+                        <div class="flex gap-2" role="group" aria-label="Quality filter">
+                            <button type="button" id="chord-finder-popular" onclick="setFinderQualityFilter('popular')" class="chord-finder-chip text-sm">Popular</button>
+                            <button type="button" id="chord-finder-all" onclick="setFinderQualityFilter('all')" class="chord-finder-chip text-sm">All</button>
                         </div>
                     </div>
+                    <div id="chord-finder-qualities" class="chord-finder-qualities-groups" role="group" aria-label="Chord type"></div>
                 </div>
             </div>
+
+            <div class="bg-app-card border border-app-border rounded-lg p-4">
+                <div class="flex items-center justify-between gap-3 mb-3">
+                    <h3 class="font-medium text-sm text-app-muted uppercase tracking-wider">Your chord bank</h3>
+                    <span id="chord-bank-count" class="text-sm text-app-muted">0</span>
+                </div>
+                <ul id="chord-bank-list" class="flex flex-wrap gap-2"></ul>
+            </div>
+
+            <details class="mt-6 border border-dashed border-app-border rounded-lg p-4 bg-app-field">
+                <summary class="cursor-pointer font-medium text-sm">Sheets (coming soon)</summary>
+                <p class="text-sm text-app-muted mt-2">Sheet import and song extraction will land here later. Until then, use Chord Finder and Practice Room.</p>
+                <ul id="library-list" class="mt-3 divide-y divide-app-border hidden"></ul>
+            </details>
         </section>
 
         <!-- Practice Room -->
         <section id="practice" class="view-section hidden max-w-3xl mx-auto">
             <header class="mb-8">
                 <h2 class="font-serif text-3xl font-semibold tracking-tightest">Practice Room</h2>
-                <p class="text-app-muted mt-2">Chord and strum drills with difficulty and transpose.</p>
+                <p class="text-app-muted mt-2">Timed drills with metronome — start, play along, complete to log.</p>
             </header>
 
             <div class="bg-app-card border border-app-border rounded-lg p-6 space-y-6">
@@ -511,23 +599,68 @@
                             <button type="button" onclick="nudgeTranspose(-1)" class="touch-target border border-app-border hover:bg-app-field px-3 py-2 rounded-md text-sm" aria-label="Transpose down one semitone">−1</button>
                             <span id="practice-transpose" class="min-w-[4rem] text-center font-medium">0</span>
                             <button type="button" onclick="nudgeTranspose(1)" class="touch-target border border-app-border hover:bg-app-field px-3 py-2 rounded-md text-sm" aria-label="Transpose up one semitone">+1</button>
-                            <span id="practice-bpm" class="ml-auto text-sm text-app-muted">85 BPM</span>
                         </div>
                         <p id="practice-transpose-hint" class="text-xs text-app-muted mt-2 hidden">Transpose clamped to ±6 semitones.</p>
                     </div>
                 </div>
 
-                <div id="practice-stage" class="flex items-center justify-center py-12 bg-app-field rounded-lg border border-app-border"></div>
+                <div class="flex flex-wrap items-center gap-3">
+                    <label class="text-xs text-app-muted uppercase tracking-wider" for="practice-bpm-input">BPM</label>
+                    <input id="practice-bpm-input" type="number" min="40" max="180" value="85"
+                           onchange="onPracticeBpmChange()"
+                           class="field-input w-16 border border-app-border rounded-md px-2 py-1.5 text-sm text-center">
+                    <span id="practice-bpm" class="hidden">85 BPM</span>
+                </div>
 
-                <button type="button" onclick="logCurrentPractice()" class="w-full border border-app-border hover:bg-app-field text-app-text py-3 rounded-md font-medium transition-colors">
-                    Log practice session
-                </button>
+                <div id="practice-stage" class="flex items-center justify-center py-8 bg-app-field rounded-lg border border-app-border min-h-[12rem]"></div>
+                <p id="practice-status" class="text-sm text-app-muted text-center">Ready — press Start to begin a timed session.</p>
+
+                <div class="grid grid-cols-3 gap-3">
+                    <button type="button" id="practice-start-btn" onclick="togglePracticeRun()" class="btn-primary">
+                        Start
+                    </button>
+                    <button type="button" id="practice-complete-btn" onclick="completePracticeSession()" class="btn-secondary">
+                        Complete
+                    </button>
+                    <button type="button" onclick="logCurrentPractice()" class="btn-secondary text-app-muted text-sm">
+                        Log only
+                    </button>
+                </div>
             </div>
         </section>
 
     </main>
     </div>
 
+    <div id="assistant-root" class="assistant-root" hidden>
+        <div id="assistant-panel" class="assistant-panel" hidden>
+            <header class="assistant-panel-header">
+                <div>
+                    <h2 class="assistant-panel-title">Ask Riffle</h2>
+                    <p class="assistant-panel-guidance">Guitar coaching answers — not a substitute for a teacher.</p>
+                </div>
+                <div class="assistant-panel-actions">
+                    <button type="button" id="assistant-clear" class="assistant-text-btn" onclick="clearAssistantChat()">Clear</button>
+                    <button type="button" class="assistant-icon-btn" onclick="toggleAssistantPanel(false)" aria-label="Close assistant">
+                        <i data-lucide="x" class="w-4 h-4"></i>
+                    </button>
+                </div>
+            </header>
+            <div id="assistant-messages" class="assistant-messages" role="log" aria-live="polite"></div>
+            <form id="assistant-form" class="assistant-form" onsubmit="sendAssistantMessage(event)">
+                <label class="sr-only" for="assistant-input">Ask a guitar question</label>
+                <input id="assistant-input" type="text" autocomplete="off"
+                       placeholder="What is Travis picking?"
+                       class="assistant-input">
+                <button type="submit" id="assistant-send" class="btn-primary assistant-send">Send</button>
+            </form>
+        </div>
+        <button type="button" id="assistant-launcher" class="assistant-launcher" onclick="toggleAssistantPanel()"
+                aria-expanded="false" aria-controls="assistant-panel">
+            <i data-lucide="message-circle" class="w-5 h-5" aria-hidden="true"></i>
+            <span>Ask</span>
+        </button>
+    </div>
 
     <script type="module" src="./src/app.js"></script>
 </body>

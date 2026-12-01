@@ -40,7 +40,7 @@ Local-first profiles (sign-in, create profile, or guest). Skill check and genre 
 ## Evidence on Hand
 
 - Specs under `specs/` (001–004) and constitution at `.specify/memory/constitution.md`.
-- Runnable app: `riffle_web_app.html` via `npm start` (http://localhost:5173/riffle_web_app.html).
+- Runnable app: `riffle_web_app.html` via `npm start` (http://localhost:5173/riffle_web_app.html). Copy `.env.example` to `.env` and set `XAI_API_KEY` for the floating guitar assistant.
 - No customer testimonials, press, or licensed photography on hand — do not fabricate commercial claims.
 
 ## Product Principles

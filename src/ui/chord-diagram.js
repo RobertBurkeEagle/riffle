@@ -1,0 +1,232 @@
+/**
+ * Upright guitar chord diagram SVG (nut at top, low E left → high e right).
+ */
+
+const STRING_LABELS = ['E', 'A', 'D', 'G', 'B', 'e'];
+const FRET_WINDOW = 4;
+
+/**
+ * @param {object|null|undefined} voicing
+ * @param {{ size?: 'sm'|'md'|'lg', active?: boolean, className?: string, showNotes?: boolean, label?: string|false }} [opts]
+ * @returns {string} HTML
+ */
+export function renderChordDiagramHtml(voicing, opts = {}) {
+  const size = opts.size || 'md';
+  const active = Boolean(opts.active);
+  const className = opts.className || '';
+  const showNotes = Boolean(opts.showNotes);
+  if (!voicing || !Array.isArray(voicing.frets)) {
+    return `<div class="chord-diagram chord-diagram--empty ${className}" aria-hidden="true"></div>`;
+  }
+
+  const dims = sizeDims(size);
+  const { frets, fingers, baseFret = 1, barre = null, symbol = '', notes = [] } = voicing;
+  const startFret = diagramStartFret(frets, baseFret);
+  const showNut = startFret <= 1;
+  const svg = buildSvg({
+    frets,
+    fingers,
+    notes: showNotes ? notes : null,
+    startFret,
+    showNut,
+    barre,
+    dims,
+    symbol
+  });
+  const caption =
+    opts.label === false ? '' : `<figcaption class="chord-diagram__label">${escapeHtml(opts.label || symbol)}</figcaption>`;
+  const noteLine =
+    showNotes && voicing.notesText
+      ? `<p class="chord-diagram__notes">${escapeHtml(voicing.notesText)}</p>`
+      : '';
+
+  return `
+    <figure class="chord-diagram chord-diagram--${size}${active ? ' is-active' : ''} ${className}" data-chord="${escapeAttr(symbol)}">
+      ${caption}
+      ${svg}
+      ${noteLine}
+    </figure>
+  `;
+}
+
+/**
+ * @param {number[]} frets
+ * @param {number} baseFret
+ */
+function diagramStartFret(frets, baseFret) {
+  const pressed = frets.filter((f) => typeof f === 'number' && f > 0);
+  if (!pressed.length) return 1;
+  const min = Math.min(...pressed);
+  if (min <= 4 && (baseFret || 1) <= 2) return 1;
+  return Math.max(1, baseFret || min);
+}
+
+function sizeDims(size) {
+  if (size === 'sm') {
+    return { w: 72, h: 96, padX: 14, padTop: 16, padBottom: 16, fret: 5 };
+  }
+  if (size === 'lg') {
+    return { w: 160, h: 210, padX: 28, padTop: 28, padBottom: 28, fontsize: 13 };
+  }
+  return { w: 110, h: 148, padX: 20, padTop: 22, padBottom: 22, fontsize: 11 };
+}
+
+function buildSvg({ frets, fingers, notes, startFret, showNut, barre, dims, symbol }) {
+  const { w, h, padX, padTop, padBottom, fontsize } = dims;
+  const gridTop = padTop;
+  const gridBottom = h - padBottom;
+  const gridLeft = padX;
+  const gridRight = w - padX;
+  const gridH = gridBottom - gridTop;
+  const gridW = gridRight - gridLeft;
+  const stringCount = 6;
+  const fretCount = FRET_WINDOW;
+  const stringX = (i) => gridLeft + (gridW * i) / (stringCount - 1);
+  const fretY = (f) => gridTop + (gridH * f) / fretCount;
+  const dotR = Math.max(5, Math.min(10, gridW / 10));
+
+  const parts = [];
+  parts.push(
+    `<svg class="chord-diagram__svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="${escapeAttr(symbol || 'chord')}">`
+  );
+
+  // Board fill
+  parts.push(
+    `<rect x="${gridLeft}" y="${gridTop}" width="${gridW}" height="${gridH}" class="chord-diagram__board" rx="2" />`
+  );
+
+  // Nut or fret-position label
+  if (showNut) {
+    parts.push(
+      `<line x1="${gridLeft}" y1="${gridTop}" x2="${gridRight}" y2="${gridTop}" class="chord-diagram__nut" />`
+    );
+  } else {
+    parts.push(
+      `<text x="${gridLeft - 4}" y="${gridTop + gridH / fretCount / 2}" text-anchor="end" dominant-baseline="middle" class="chord-diagram__fretnum" font-size="${fontsize}">${startFret}</text>`
+    );
+  }
+
+  // Horizontal frets
+  for (let f = 1; f <= fretCount; f++) {
+    const y = fretY(f);
+    parts.push(
+      `<line x1="${gridLeft}" y1="${y}" x2="${gridRight}" y2="${y}" class="chord-diagram__fret" />`
+    );
+  }
+
+  // Vertical strings
+  for (let i = 0; i < stringCount; i++) {
+    const x = stringX(i);
+    parts.push(
+      `<line x1="${x}" y1="${gridTop}" x2="${x}" y2="${gridBottom}" class="chord-diagram__string" />`
+    );
+  }
+
+  // Fret numbers (open position only)
+  if (showNut) {
+    for (let f = 1; f <= fretCount; f++) {
+      const y = (fretY(f - 1) + fretY(f)) / 2;
+      parts.push(
+        `<text x="${gridLeft - 5}" y="${y}" text-anchor="end" dominant-baseline="middle" class="chord-diagram__fretnum" font-size="${fontsize - 1}">${f}</text>`
+      );
+    }
+  }
+
+  // Barre visual
+  if (barre != null && barre >= startFret && barre < startFret + fretCount) {
+    const local = barre - startFret + 1;
+    const y = (fretY(local - 1) + fretY(local)) / 2;
+    const frettedIdx = frets
+      .map((f, i) => (f === barre ? i : -1))
+      .filter((i) => i >= 0);
+    if (frettedIdx.length >= 2) {
+      const x1 = stringX(Math.min(...frettedIdx));
+      const x2 = stringX(Math.max(...frettedIdx));
+      parts.push(
+        `<line x1="${x1}" y1="${y}" x2="${x2}" y2="${y}" class="chord-diagram__barre" stroke-width="${dotR * 1.6}" />`
+      );
+    }
+  }
+
+  // Markers above nut / fretted dots
+  for (let i = 0; i < stringCount; i++) {
+    const fret = frets[i];
+    const finger = fingers?.[i];
+    const x = stringX(i);
+
+    if (fret == null) {
+      parts.push(
+        `<text x="${x}" y="${gridTop - 6}" text-anchor="middle" class="chord-diagram__mute" font-size="${fontsize + 2}" font-weight="700">×</text>`
+      );
+      continue;
+    }
+
+    if (fret === 0) {
+      parts.push(
+        `<circle cx="${x}" cy="${gridTop - 7}" r="${dotR * 0.55}" class="chord-diagram__open" fill="none" />`
+      );
+      continue;
+    }
+
+    if (fret < startFret || fret >= startFret + fretCount) continue;
+    const local = fret - startFret + 1;
+    const y = (fretY(local - 1) + fretY(local)) / 2;
+    const noteLabel = notes?.[i];
+    const label =
+      noteLabel != null && noteLabel !== ''
+        ? String(noteLabel)
+        : finger && finger > 0
+          ? String(finger)
+          : '';
+    parts.push(`<circle cx="${x}" cy="${y}" r="${dotR}" class="chord-diagram__dot" />`);
+    if (label) {
+      parts.push(
+        `<text x="${x}" y="${y}" text-anchor="middle" dominant-baseline="central" class="chord-diagram__finger" font-size="${Math.max(8, fontsize - (String(label).length > 1 ? 2 : 0))}" font-weight="700">${escapeHtml(label)}</text>`
+      );
+    }
+  }
+
+  // String labels
+  for (let i = 0; i < stringCount; i++) {
+    parts.push(
+      `<text x="${stringX(i)}" y="${h - 4}" text-anchor="middle" class="chord-diagram__string-label" font-size="${fontsize - 1}">${STRING_LABELS[i]}</text>`
+    );
+  }
+
+  parts.push('</svg>');
+  return parts.join('');
+}
+
+function escapeHtml(s) {
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function escapeAttr(s) {
+  return escapeHtml(s).replace(/'/g, '&#39;');
+}
+
+/**
+ * Row of mini diagrams for a progression.
+ * @param {string[]} symbols
+ * @param {number} activeIndex
+ * @param {(symbol: string) => object|null} lookup
+ * @param {{ size?: 'sm'|'md' }} [opts]
+ */
+export function renderChordDiagramRow(symbols, activeIndex, lookup, opts = {}) {
+  const size = opts.size || 'sm';
+  const items = (symbols || [])
+    .map((symbol, i) => {
+      const voicing = lookup(symbol);
+      return renderChordDiagramHtml(voicing, {
+        size,
+        active: i === activeIndex,
+        className: 'chord-diagram--inline'
+      });
+    })
+    .join('');
+  return `<div class="chord-diagram-row" role="list">${items}</div>`;
+}

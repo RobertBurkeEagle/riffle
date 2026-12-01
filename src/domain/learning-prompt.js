@@ -9,16 +9,22 @@ const GUIDANCE_FOOTER =
  * @param {object} profile
  */
 export function promptInputsHash(profile) {
+  const active =
+    profile?.roadmap ||
+    (profile?.roadmaps || []).find((r) => r.id === profile?.activeRoadmapId) ||
+    null;
   const payload = {
     skill: profile?.skillLevel || null,
     genres: [...(profile?.genres || [])].sort(),
+    focus: profile?.learningFocus || 'balanced',
+    songs: [...(profile?.knownSongs || [])].slice(0, 5),
     adaptation: !!profile?.preferences?.continuousAiAdaptation,
     recent: (profile?.practiceHistory || []).slice(-5).map((e) => ({
       t: e.type,
       s: e.summary || e.label,
       a: e.at
     })),
-    roadmap: profile?.roadmap?.title || null
+    roadmap: active?.title || null
   };
   return simpleHash(JSON.stringify(payload));
 }
@@ -59,13 +65,22 @@ export function buildLearningPrompt(profile, opts = {}) {
       .slice(-5)
       .map((e) => `- ${e.summary || e.label} (${e.at})`)
       .join('\n') || '- No practice logged yet';
-  const roadmapLine = profile?.roadmap?.title
-    ? `Active roadmap: ${profile.roadmap.title}.`
+  const active =
+    profile?.roadmap ||
+    (profile?.roadmaps || []).find((r) => r.id === profile?.activeRoadmapId) ||
+    null;
+  const roadmapLine = active?.title
+    ? `Active roadmap: ${active.title}.`
     : 'No roadmap generated yet.';
+  const songs =
+    (profile?.knownSongs || []).slice(0, 5).join(', ') || 'none listed';
+  const focus = profile?.learningFocus || 'balanced';
 
   const text = [
     `You are coaching a ${profile?.skillLevel || 'unspecified'}-level guitarist.`,
     `Target genres: ${genres}.`,
+    `Learning focus: ${focus}.`,
+    `Songs they can play (or want): ${songs}.`,
     roadmapLine,
     `Focus on incremental drills tied to their roadmap and chord bank.`,
     `Recent practice:`,
