@@ -95,11 +95,11 @@
             <p class="text-app-muted text-sm mb-6">Local profiles on this device. Guest progress stays here only — create a profile for a named local account. Cloud sync comes later.</p>
 
             <div class="flex gap-2 mb-6 border-b border-app-border pb-1" role="tablist" aria-label="Account">
-                <button type="button" id="auth-tab-signin" role="tab" aria-selected="true" aria-controls="auth-form" onclick="setAuthTab('signin')" class="px-3 py-2 text-sm font-medium text-app-accent border-b-2 border-app-accent -mb-px">Sign in</button>
-                <button type="button" id="auth-tab-signup" role="tab" aria-selected="false" aria-controls="auth-form" onclick="setAuthTab('signup')" class="px-3 py-2 text-sm font-medium text-app-muted">Create profile</button>
+                <button type="button" id="auth-tab-signin" role="tab" aria-selected="true" aria-controls="auth-form" data-action="setAuthTab" data-args='["signin"]' class="px-3 py-2 text-sm font-medium text-app-accent border-b-2 border-app-accent -mb-px">Sign in</button>
+                <button type="button" id="auth-tab-signup" role="tab" aria-selected="false" aria-controls="auth-form" data-action="setAuthTab" data-args='["signup"]' class="px-3 py-2 text-sm font-medium text-app-muted">Create profile</button>
             </div>
 
-            <form id="auth-form" class="space-y-4" onsubmit="handleAuthSubmit(event)" role="tabpanel">
+            <form id="auth-form" class="space-y-4" data-action="handleAuthSubmit" data-on="submit" data-prevent role="tabpanel">
                 <div id="auth-name-field" class="hidden">
                     <label class="block text-xs text-app-muted uppercase tracking-wider mb-1" for="auth-name">Display name</label>
                     <input id="auth-name" type="text" autocomplete="nickname" class="field-input w-full border border-app-border rounded-md px-3 py-2.5 text-sm" placeholder="Alex Musician">
@@ -121,7 +121,7 @@
                 <span>or</span>
                 <div class="flex-1 h-px bg-app-border"></div>
             </div>
-            <button type="button" onclick="continueAsGuest()" class="btn-secondary w-full">Continue as guest</button>
+            <button type="button" data-action="continueAsGuest" class="btn-secondary w-full">Continue as guest</button>
             <p class="text-xs text-app-muted mt-3 text-center">Guest sessions stay on this browser. Clearing site data removes them.</p>
         </div>
     </div>
@@ -133,9 +133,9 @@
             <p id="skill-check-lead" class="text-app-muted text-sm mb-6">Technique questions first, then music interests so we can place you accurately.</p>
             <div id="skill-check-steps" class="space-y-4"></div>
             <div class="mt-6 flex justify-between items-center gap-3">
-                <button type="button" onclick="closeSkillCheck()" class="btn-secondary">Not now</button>
+                <button type="button" data-action="closeSkillCheck" class="btn-secondary">Not now</button>
                 <p id="skill-check-progress" class="text-xs text-app-muted flex-1 text-center">Step 1</p>
-                <button type="button" id="skill-check-next" onclick="advanceSkillCheck()" class="btn-primary">Next</button>
+                <button type="button" id="skill-check-next" data-action="advanceSkillCheck" class="btn-primary">Next</button>
             </div>
         </div>
     </div>
@@ -160,8 +160,8 @@
                 </div>
             </div>
             <div class="mt-6 flex justify-end gap-3">
-                <button type="button" onclick="closeRoadmapIntake()" class="btn-secondary">Cancel</button>
-                <button type="button" onclick="confirmRoadmapIntake()" class="btn-primary">Generate line</button>
+                <button type="button" data-action="closeRoadmapIntake" class="btn-secondary">Cancel</button>
+                <button type="button" data-action="confirmRoadmapIntake" class="btn-primary">Generate line</button>
             </div>
         </div>
     </div>
@@ -174,7 +174,7 @@
                     <h2 id="sheet-camera-title" class="font-serif text-2xl font-semibold tracking-tightest">Scan sheet music</h2>
                     <p class="text-app-muted text-sm mt-1">Point your camera at a chart, capture one or more pages, then save &amp; extract.</p>
                 </div>
-                <button type="button" onclick="closeSheetCameraScan()" class="btn-secondary text-sm" aria-label="Close camera">Close</button>
+                <button type="button" data-action="closeSheetCameraScan" class="btn-secondary text-sm" aria-label="Close camera">Close</button>
             </div>
             <div class="sheet-camera-stage">
                 <video id="sheet-camera-video" class="sheet-camera-video" playsinline autoplay muted></video>
@@ -184,13 +184,13 @@
             <p id="sheet-camera-status" class="text-sm text-app-muted mt-3" role="status"></p>
             <div id="sheet-camera-thumbs" class="sheet-camera-thumbs" aria-label="Captured pages"></div>
             <div class="flex flex-wrap gap-2 mt-4">
-                <button type="button" id="sheet-camera-capture-btn" onclick="captureSheetCameraPage()" class="btn-primary text-sm">Capture page</button>
-                <button type="button" id="sheet-camera-retake-btn" onclick="retakeSheetCameraPage()" class="btn-secondary text-sm hidden">Retake</button>
-                <button type="button" id="sheet-camera-keep-btn" onclick="keepSheetCameraPage()" class="btn-secondary text-sm hidden">Keep &amp; add another</button>
-                <button type="button" id="sheet-camera-save-btn" onclick="saveSheetCameraScan()" class="btn-primary text-sm" disabled>Save &amp; extract</button>
+                <button type="button" id="sheet-camera-capture-btn" data-action="captureSheetCameraPage" class="btn-primary text-sm">Capture page</button>
+                <button type="button" id="sheet-camera-retake-btn" data-action="retakeSheetCameraPage" class="btn-secondary text-sm hidden">Retake</button>
+                <button type="button" id="sheet-camera-keep-btn" data-action="keepSheetCameraPage" class="btn-secondary text-sm hidden">Keep &amp; add another</button>
+                <button type="button" id="sheet-camera-save-btn" data-action="saveSheetCameraScan" class="btn-primary text-sm" disabled>Save &amp; extract</button>
                 <label class="btn-secondary text-sm cursor-pointer">
                     Use device camera roll
-                    <input type="file" accept="image/*,.png,.jpg,.jpeg,.webp" capture="environment" class="hidden" onchange="importFromSheetCameraRoll(event)" multiple>
+                    <input type="file" accept="image/*,.png,.jpg,.jpeg,.webp" capture="environment" class="hidden" data-action="importFromSheetCameraRoll" data-on="change" data-prevent multiple>
                 </label>
             </div>
         </div>
@@ -200,29 +200,29 @@
     <div id="app-shell" class="corridor-fluid">
     <aside id="shell-rail" class="shell-rail is-collapsed">
         <div class="shell-rail-brand h-16 flex items-center px-3 border-b border-app-border gap-2">
-            <button type="button" id="shell-rail-toggle" onclick="toggleShellRail()" class="shell-rail-toggle" aria-label="Expand navigation" aria-expanded="false" title="Toggle navigation">
+            <button type="button" id="shell-rail-toggle" data-action="toggleShellRail" class="shell-rail-toggle" aria-label="Expand navigation" aria-expanded="false" title="Toggle navigation">
                 <i data-lucide="panel-left" class="w-5 h-5" aria-hidden="true"></i>
             </button>
             <i data-lucide="guitar" class="text-app-accent w-6 h-6 shell-rail-mark" aria-hidden="true"></i>
             <h1 class="font-display font-bold text-xl shell-rail-label">Riffle</h1>
         </div>
         <nav class="flex-1 overflow-y-auto py-6 px-3 space-y-1">
-            <button id="nav-dashboard" onclick="switchView('dashboard')" class="nav-link w-full flex items-center px-3 py-2.5 text-sm font-medium rounded-md text-app-accent bg-app-field">
+            <button id="nav-dashboard" data-action="switchView" data-args='["dashboard"]' class="nav-link w-full flex items-center px-3 py-2.5 text-sm font-medium rounded-md text-app-accent bg-app-field">
                 <i data-lucide="layout-dashboard" class="w-5 h-5 mr-3"></i><span class="shell-rail-label">Overview</span>
             </button>
-            <button id="nav-profile" onclick="switchView('profile')" class="nav-link w-full flex items-center px-3 py-2.5 text-sm font-medium rounded-md text-app-muted hover:text-app-text hover:bg-app-field">
+            <button id="nav-profile" data-action="switchView" data-args='["profile"]' class="nav-link w-full flex items-center px-3 py-2.5 text-sm font-medium rounded-md text-app-muted hover:text-app-text hover:bg-app-field">
                 <i data-lucide="user-cog" class="w-5 h-5 mr-3"></i><span class="shell-rail-label">Preferences</span>
             </button>
-            <button id="nav-roadmap" onclick="switchView('roadmap')" class="nav-link w-full flex items-center px-3 py-2.5 text-sm font-medium rounded-md text-app-muted hover:text-app-text hover:bg-app-field">
+            <button id="nav-roadmap" data-action="switchView" data-args='["roadmap"]' class="nav-link w-full flex items-center px-3 py-2.5 text-sm font-medium rounded-md text-app-muted hover:text-app-text hover:bg-app-field">
                 <i data-lucide="map" class="w-5 h-5 mr-3"></i><span class="shell-rail-label">Roadmap</span>
             </button>
-            <button id="nav-library" onclick="switchView('library')" class="nav-link w-full flex items-center px-3 py-2.5 text-sm font-medium rounded-md text-app-muted hover:text-app-text hover:bg-app-field">
+            <button id="nav-library" data-action="switchView" data-args='["library"]' class="nav-link w-full flex items-center px-3 py-2.5 text-sm font-medium rounded-md text-app-muted hover:text-app-text hover:bg-app-field">
                 <i data-lucide="library" class="w-5 h-5 mr-3"></i><span class="shell-rail-label">Chords</span>
             </button>
-            <button id="nav-sheets" onclick="switchView('sheets')" class="nav-link w-full flex items-center px-3 py-2.5 text-sm font-medium rounded-md text-app-muted hover:text-app-text hover:bg-app-field">
+            <button id="nav-sheets" data-action="switchView" data-args='["sheets"]' class="nav-link w-full flex items-center px-3 py-2.5 text-sm font-medium rounded-md text-app-muted hover:text-app-text hover:bg-app-field">
                 <i data-lucide="scroll-text" class="w-5 h-5 mr-3"></i><span class="shell-rail-label">Sheets</span>
             </button>
-            <button id="nav-practice" onclick="switchView('practice')" class="nav-link w-full flex items-center px-3 py-2.5 text-sm font-medium rounded-md text-app-muted hover:text-app-text hover:bg-app-field">
+            <button id="nav-practice" data-action="switchView" data-args='["practice"]' class="nav-link w-full flex items-center px-3 py-2.5 text-sm font-medium rounded-md text-app-muted hover:text-app-text hover:bg-app-field">
                 <i data-lucide="music" class="w-5 h-5 mr-3"></i><span class="shell-rail-label">Practice Room</span>
             </button>
         </nav>
@@ -237,7 +237,7 @@
                         <p id="sidebar-plan" class="text-xs text-app-muted truncate">Local profile</p>
                     </div>
                 </div>
-                <button id="shell-rail-logout" onclick="signOut()" type="button" aria-label="Sign out" class="shell-rail-logout text-app-muted hover:text-app-text p-2 rounded hover:bg-app-field">
+                <button id="shell-rail-logout" data-action="signOut" type="button" aria-label="Sign out" class="shell-rail-logout text-app-muted hover:text-app-text p-2 rounded hover:bg-app-field">
                     <i data-lucide="log-out" class="w-4 h-4"></i>
                 </button>
             </div>
@@ -247,7 +247,7 @@
     <main class="flex-1 overflow-y-auto relative">
         <div id="guest-persistence-banner" class="guest-persistence-banner" hidden>
             <p><strong>Guest · local only.</strong> Progress stays on this device.</p>
-            <button type="button" onclick="signOut()" class="guest-persistence-action">Create profile</button>
+            <button type="button" data-action="signOut" class="guest-persistence-action">Create profile</button>
         </div>
 
         <!-- Dashboard / first viewport -->
@@ -258,16 +258,16 @@
                     <p class="overview-course" id="overview-course-label">Your learning corridor</p>
                     <p class="overview-sub" id="dashboard-next-sub">Your next station is on the corridor — resume or open the roadmap.</p>
                     <div class="overview-ctas">
-                        <button id="dashboard-next-btn" type="button" onclick="resumePrimaryAction()" class="btn-primary btn-hero">
+                        <button id="dashboard-next-btn" type="button" data-action="resumePrimaryAction" class="btn-primary btn-hero">
                             <span id="dashboard-next-btn-label">Resume Practice</span>
                             <i data-lucide="arrow-right" class="w-4 h-4" aria-hidden="true"></i>
                         </button>
-                        <button type="button" id="dashboard-secondary-btn" onclick="switchView('roadmap')" class="btn-secondary btn-hero" hidden>View Roadmap</button>
+                        <button type="button" id="dashboard-secondary-btn" data-action="switchView" data-args='["roadmap"]' class="btn-secondary btn-hero" hidden>View Roadmap</button>
                     </div>
                     <ul class="overview-quick" id="overview-quick">
                         <li><span id="dashboard-next-title">Generate a roadmap</span></li>
-                        <li class="overview-quick-drill"><button type="button" onclick="openPractice('strum')">Strumming drill</button><span>10 min</span></li>
-                        <li class="overview-quick-drill"><button type="button" onclick="openPractice('chord')">Chord transitions</button><span>10 min</span></li>
+                        <li class="overview-quick-drill"><button type="button" data-action="openPractice" data-args='["strum"]'>Strumming drill</button><span>10 min</span></li>
+                        <li class="overview-quick-drill"><button type="button" data-action="openPractice" data-args='["chord"]'>Chord transitions</button><span>10 min</span></li>
                     </ul>
                     <span id="dashboard-welcome" class="sr-only">Guest Player</span>
                 </div>
@@ -287,9 +287,9 @@
                         </div>
                     </div>
                     <div class="map-zoom-controls" role="group" aria-label="Map zoom">
-                        <button type="button" onclick="zoomHubMap(1.15)" aria-label="Zoom in">+</button>
-                        <button type="button" onclick="zoomHubMap(1/1.15)" aria-label="Zoom out">−</button>
-                        <button type="button" onclick="resetHubMapView()" aria-label="Reset view" class="map-reset">Reset</button>
+                        <button type="button" data-action="zoomHubMap" data-args='[1.15]' aria-label="Zoom in">+</button>
+                        <button type="button" data-action="zoomHubMap" data-args='[0.8695652173913044]' aria-label="Zoom out">−</button>
+                        <button type="button" data-action="resetHubMapView" aria-label="Reset view" class="map-reset">Reset</button>
                     </div>
                     <h3 id="corridor-map-title" class="sr-only">Central Station learning map</h3>
                     <p id="corridor-map-desc" class="sr-only">Rail lines are roadmaps. Stations are roadmap sections. Drag to pan, scroll to zoom, click a station to practice.</p>
@@ -298,7 +298,7 @@
                     <p class="callout-label" id="map-callout-label">Selected station</p>
                     <strong id="map-callout-title">—</strong>
                     <p class="callout-hint" id="map-callout-hint">Pick a station on the map.</p>
-                    <button type="button" id="map-callout-action" class="btn-primary btn-callout" onclick="activateSelectedStation()">Open lesson</button>
+                    <button type="button" id="map-callout-action" class="btn-primary btn-callout" data-action="activateSelectedStation">Open lesson</button>
                 </aside>
             </div>
 
@@ -316,7 +316,7 @@
                 <div class="panel panel-dense panel-profile" id="overview-library-panel" hidden>
                     <h3>Chord bank</h3>
                     <p class="profile-lead">Shapes you save from Chord Finder.</p>
-                    <button type="button" onclick="switchView('library')" class="card-link">Open library <span aria-hidden="true">→</span></button>
+                    <button type="button" data-action="switchView" data-args='["library"]' class="card-link">Open library <span aria-hidden="true">→</span></button>
                     <ul id="recent-scans" class="sr-only"></ul>
                 </div>
             </div>
@@ -422,10 +422,10 @@
                     <div id="cloud-tools" class="hidden pt-2 border-t border-app-border space-y-3">
                         <p class="text-sm text-app-muted">Export or import a JSON backup of this local profile. Multi-device sync is not available yet.</p>
                         <div class="flex flex-wrap gap-3">
-                            <button type="button" onclick="exportProfile()" class="border border-app-border hover:bg-app-field px-4 py-2 rounded-md text-sm font-medium transition-colors">Export JSON</button>
+                            <button type="button" data-action="exportProfile" class="border border-app-border hover:bg-app-field px-4 py-2 rounded-md text-sm font-medium transition-colors">Export JSON</button>
                             <label class="border border-app-border hover:bg-app-field px-4 py-2 rounded-md text-sm font-medium transition-colors cursor-pointer">
                                 Import JSON
-                                <input type="file" accept="application/json,.json" class="sr-only" onchange="importProfile(event)">
+                                <input type="file" accept="application/json,.json" class="sr-only" data-action="importProfile" data-on="change" data-prevent>
                             </label>
                         </div>
                     </div>
@@ -437,15 +437,15 @@
                     <p id="learning-prompt-meta" class="text-xs text-app-muted mb-4">Not generated yet.</p>
                     <pre id="learning-prompt" class="bg-app-field border border-app-border rounded-md p-4 text-xs text-app-muted whitespace-pre-wrap font-sans min-h-[5rem]">Save preferences to generate a prompt.</pre>
                     <div class="mt-4 flex flex-wrap gap-4">
-                        <button type="button" onclick="regenerateLearningPrompt()" class="text-sm text-app-accent hover:underline font-medium">Regenerate prompt</button>
-                        <button type="button" onclick="resetLearningPrompt()" class="text-sm text-app-muted hover:text-app-text font-medium">Reset to default</button>
-                        <button type="button" onclick="rerunSkillCheck()" class="text-sm text-app-muted hover:text-app-text font-medium">Retake skill check</button>
+                        <button type="button" data-action="regenerateLearningPrompt" class="text-sm text-app-accent hover:underline font-medium">Regenerate prompt</button>
+                        <button type="button" data-action="resetLearningPrompt" class="text-sm text-app-muted hover:text-app-text font-medium">Reset to default</button>
+                        <button type="button" data-action="rerunSkillCheck" class="text-sm text-app-muted hover:text-app-text font-medium">Retake skill check</button>
                     </div>
                 </div>
 
                 <div class="flex justify-end gap-3">
                     <p id="prefs-saved" class="text-sm text-path-green self-center hidden" role="status">Saved</p>
-                    <button onclick="savePreferences()" class="btn-primary">
+                    <button data-action="savePreferences" class="btn-primary">
                         Save Preferences
                     </button>
                 </div>
@@ -459,7 +459,7 @@
                     <h2 class="font-serif text-3xl font-semibold tracking-tightest">Learning lines</h2>
                     <p id="roadmap-subtitle" class="text-app-muted mt-2">Up to 5 railroad paths from Central Station.</p>
                 </div>
-                <button onclick="generateRoadmap()" class="btn-primary">
+                <button data-action="generateRoadmap" class="btn-primary">
                     <i data-lucide="plus" class="w-4 h-4" aria-hidden="true"></i>
                     New roadmap
                 </button>
@@ -475,9 +475,9 @@
                         </div>
                     </div>
                     <div class="map-zoom-controls" role="group" aria-label="Roadmap map zoom">
-                        <button type="button" onclick="zoomHubMap(1.15, 'roadmap')" aria-label="Zoom in">+</button>
-                        <button type="button" onclick="zoomHubMap(1/1.15, 'roadmap')" aria-label="Zoom out">−</button>
-                        <button type="button" onclick="resetHubMapView('roadmap')" aria-label="Reset view" class="map-reset">Reset</button>
+                        <button type="button" data-action="zoomHubMap" data-args='[1.15,"roadmap"]' aria-label="Zoom in">+</button>
+                        <button type="button" data-action="zoomHubMap" data-args='[0.8695652173913044,"roadmap"]' aria-label="Zoom out">−</button>
+                        <button type="button" data-action="resetHubMapView" data-args='["roadmap"]' aria-label="Reset view" class="map-reset">Reset</button>
                     </div>
                 </div>
                 <div id="roadmap-map-callout" class="roadmap-map-callout mt-3 flex flex-wrap items-center justify-between gap-3 px-1">
@@ -486,7 +486,7 @@
                         <p id="roadmap-callout-title" class="font-serif text-xl font-semibold tracking-tightest truncate">—</p>
                         <p id="roadmap-callout-hint" class="text-sm text-app-muted">Click a station to preview its lessons below.</p>
                     </div>
-                    <button type="button" id="roadmap-callout-action" onclick="activateSelectedStation()" disabled
+                    <button type="button" id="roadmap-callout-action" data-action="activateSelectedStation" disabled
                             class="btn-primary shrink-0">Open lesson</button>
                 </div>
             </div>
@@ -503,7 +503,7 @@
                     <h2 id="lesson-title" class="font-serif text-3xl md:text-4xl font-semibold tracking-tightest">Lesson</h2>
                     <p id="lesson-meta" class="text-app-muted mt-2"></p>
                 </div>
-                <button type="button" onclick="switchView('roadmap')" class="btn-secondary inline-flex items-center gap-2 shrink-0">
+                <button type="button" data-action="switchView" data-args='["roadmap"]' class="btn-secondary inline-flex items-center gap-2 shrink-0">
                     <i data-lucide="arrow-left" class="w-4 h-4"></i> Back to roadmap
                 </button>
             </header>
@@ -514,9 +514,9 @@
                     <div class="flex items-center gap-2">
                         <label class="text-xs text-app-muted uppercase tracking-wider" for="lesson-bpm">BPM</label>
                         <input id="lesson-bpm" type="number" min="40" max="180" value="72"
-                               onchange="onLessonBpmChange()"
+                               data-action="onLessonBpmChange" data-on="change"
                                class="field-input w-16 border border-app-border rounded-md px-2 py-1.5 text-sm text-center">
-                        <button type="button" id="lesson-timer-btn" onclick="toggleLessonTimer()"
+                        <button type="button" id="lesson-timer-btn" data-action="toggleLessonTimer"
                                 class="border border-app-border hover:bg-app-field px-3 py-1.5 rounded-md text-sm font-medium transition-colors">
                             Start
                         </button>
@@ -530,8 +530,8 @@
                 </div>
 
                 <div class="flex flex-wrap gap-3">
-                    <button type="button" onclick="lessonPrevStep()" class="border border-app-border hover:bg-app-field px-4 py-2.5 rounded-md font-medium transition-colors">Previous step</button>
-                    <button type="button" onclick="lessonCompleteStep()" class="btn-primary flex-1">Complete step</button>
+                    <button type="button" data-action="lessonPrevStep" class="border border-app-border hover:bg-app-field px-4 py-2.5 rounded-md font-medium transition-colors">Previous step</button>
+                    <button type="button" data-action="lessonCompleteStep" class="btn-primary flex-1">Complete step</button>
                 </div>
 
                 <div>
@@ -540,7 +540,7 @@
                 </div>
 
                 <div class="flex flex-col sm:flex-row gap-3">
-                    <button id="lesson-mark-complete" onclick="completeCurrentLesson()" disabled
+                    <button id="lesson-mark-complete" data-action="completeCurrentLesson" disabled
                             class="btn-primary flex-1 disabled:opacity-40 disabled:cursor-not-allowed">
                         Mark lesson complete
                     </button>
@@ -560,10 +560,10 @@
                     <h3 id="chord-finder-title" class="font-serif text-3xl font-semibold tracking-tightest">C Major</h3>
                     <dl id="chord-finder-info" class="chord-finder-info"></dl>
                     <div class="flex flex-wrap gap-2 justify-center">
-                        <button type="button" id="chord-finder-view-single" onclick="setChordFinderView('single')" class="btn-secondary text-sm">Single</button>
-                        <button type="button" id="chord-finder-view-diagrams" onclick="setChordFinderView('diagrams')" class="btn-secondary text-sm">Diagrams</button>
-                        <button type="button" onclick="toggleFinderNoteLabels()" id="chord-finder-notes-btn" class="btn-secondary text-sm">Show notes on dots</button>
-                        <button type="button" onclick="addFinderChordToBank()" class="btn-secondary text-sm">Add to chord bank</button>
+                        <button type="button" id="chord-finder-view-single" data-action="setChordFinderView" data-args='["single"]' class="btn-secondary text-sm">Single</button>
+                        <button type="button" id="chord-finder-view-diagrams" data-action="setChordFinderView" data-args='["diagrams"]' class="btn-secondary text-sm">Diagrams</button>
+                        <button type="button" data-action="toggleFinderNoteLabels" id="chord-finder-notes-btn" class="btn-secondary text-sm">Show notes on dots</button>
+                        <button type="button" data-action="addFinderChordToBank" class="btn-secondary text-sm">Add to chord bank</button>
                     </div>
                     <div id="chord-finder-diagram"></div>
                     <div id="chord-finder-grid" class="chord-finder-grid hidden"></div>
@@ -583,8 +583,8 @@
                     <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
                         <p class="text-xs text-app-muted uppercase tracking-wider">Type</p>
                         <div class="flex gap-2" role="group" aria-label="Quality filter">
-                            <button type="button" id="chord-finder-popular" onclick="setFinderQualityFilter('popular')" class="chord-finder-chip text-sm">Popular</button>
-                            <button type="button" id="chord-finder-all" onclick="setFinderQualityFilter('all')" class="chord-finder-chip text-sm">All</button>
+                            <button type="button" id="chord-finder-popular" data-action="setFinderQualityFilter" data-args='["popular"]' class="chord-finder-chip text-sm">Popular</button>
+                            <button type="button" id="chord-finder-all" data-action="setFinderQualityFilter" data-args='["all"]' class="chord-finder-chip text-sm">All</button>
                         </div>
                     </div>
                     <div id="chord-finder-qualities" class="chord-finder-qualities-groups" role="group" aria-label="Chord type"></div>
@@ -603,8 +603,8 @@
                     <div id="chord-bank-queue" class="chord-bank-queue" aria-label="Selected chords for practice"></div>
                 </div>
                 <div class="chord-bank-actions">
-                    <button type="button" id="practice-bank-btn" onclick="practiceBankSelection()" class="btn-primary text-sm" disabled>Practice these chords</button>
-                    <button type="button" onclick="clearBankSelection()" class="btn-secondary text-sm">Clear selection</button>
+                    <button type="button" id="practice-bank-btn" data-action="practiceBankSelection" class="btn-primary text-sm" disabled>Practice these chords</button>
+                    <button type="button" data-action="clearBankSelection" class="btn-secondary text-sm">Clear selection</button>
                 </div>
             </div>
 
@@ -624,21 +624,21 @@
                 <div class="flex flex-wrap gap-2 items-center">
                     <label class="btn-primary text-sm cursor-pointer">
                         Import file
-                        <input id="library-file-input" type="file" accept=".txt,.pdf,.png,.jpg,.jpeg,.webp,image/*,application/pdf,text/plain" class="hidden" onchange="importLibraryFile(event)" multiple>
+                        <input id="library-file-input" type="file" accept=".txt,.pdf,.png,.jpg,.jpeg,.webp,image/*,application/pdf,text/plain" class="hidden" data-action="importLibraryFile" data-on="change" data-prevent multiple>
                     </label>
-                    <button type="button" onclick="openSheetCameraScan()" class="btn-secondary text-sm">
+                    <button type="button" data-action="openSheetCameraScan" class="btn-secondary text-sm">
                         <i data-lucide="camera" class="w-4 h-4 inline-block mr-1" aria-hidden="true"></i>
                         Scan with camera
                     </button>
-                    <button type="button" onclick="toggleLibraryPaste()" class="btn-secondary text-sm">Paste chart</button>
-                    <button type="button" onclick="createLibraryNote()" class="btn-secondary text-sm">New note</button>
+                    <button type="button" data-action="toggleLibraryPaste" class="btn-secondary text-sm">Paste chart</button>
+                    <button type="button" data-action="createLibraryNote" class="btn-secondary text-sm">New note</button>
                     <div class="sheets-toolbar-spacer"></div>
                     <label class="sr-only" for="sheets-search">Search sheets</label>
                     <input id="sheets-search" type="search" placeholder="Search title, tags, chords…"
-                           oninput="onSheetsQueryChange()"
+                           data-action="onSheetsQueryChange" data-on="input"
                            class="field-input sheets-search border border-app-border rounded-md px-3 py-2 text-sm">
                     <label class="sr-only" for="sheets-filter">Filter</label>
-                    <select id="sheets-filter" onchange="onSheetsQueryChange()" class="field-input border border-app-border rounded-md px-3 py-2 text-sm">
+                    <select id="sheets-filter" data-action="onSheetsQueryChange" data-on="change" class="field-input border border-app-border rounded-md px-3 py-2 text-sm">
                         <option value="all">All sheets</option>
                         <option value="chords">With chords</option>
                         <option value="favorites">Favorites</option>
@@ -648,7 +648,7 @@
                         <option value="note">Notes</option>
                     </select>
                     <label class="sr-only" for="sheets-sort">Sort</label>
-                    <select id="sheets-sort" onchange="onSheetsQueryChange()" class="field-input border border-app-border rounded-md px-3 py-2 text-sm">
+                    <select id="sheets-sort" data-action="onSheetsQueryChange" data-on="change" class="field-input border border-app-border rounded-md px-3 py-2 text-sm">
                         <option value="updated">Recently updated</option>
                         <option value="created">Newest</option>
                         <option value="title">Title A–Z</option>
@@ -658,8 +658,8 @@
                     <input id="library-paste-title" type="text" class="field-input w-full border border-app-border rounded-md px-3 py-2 text-sm" placeholder="Title">
                     <textarea id="library-paste-text" rows="5" class="field-input w-full border border-app-border rounded-md px-3 py-2 text-sm" placeholder="Paste chord chart text…"></textarea>
                     <div class="flex flex-wrap gap-2">
-                        <button type="button" onclick="importLibraryPaste()" class="btn-primary text-sm">Save &amp; extract</button>
-                        <button type="button" onclick="toggleLibraryPaste()" class="btn-secondary text-sm">Cancel</button>
+                        <button type="button" data-action="importLibraryPaste" class="btn-primary text-sm">Save &amp; extract</button>
+                        <button type="button" data-action="toggleLibraryPaste" class="btn-secondary text-sm">Cancel</button>
                     </div>
                 </div>
                 <p id="library-status" class="text-sm text-app-muted mt-2"></p>
@@ -670,7 +670,7 @@
                     <div class="sheets-list-head">
                         <div class="sheets-list-head__title">
                             <h3 class="font-medium text-sm text-app-muted uppercase tracking-wider">Library</h3>
-                            <button type="button" onclick="createLibraryFolder()" class="btn-secondary text-sm">New folder</button>
+                            <button type="button" data-action="createLibraryFolder" class="btn-secondary text-sm">New folder</button>
                         </div>
                         <span id="library-count" class="text-sm text-app-muted">0</span>
                     </div>
@@ -684,10 +684,10 @@
                         <div class="flex flex-wrap gap-2 mt-4 justify-center">
                             <label class="btn-primary text-sm cursor-pointer">
                                 Import your first sheet
-                                <input type="file" accept=".txt,.pdf,.png,.jpg,.jpeg,.webp,image/*,application/pdf,text/plain" class="hidden" onchange="importLibraryFile(event)" multiple>
+                                <input type="file" accept=".txt,.pdf,.png,.jpg,.jpeg,.webp,image/*,application/pdf,text/plain" class="hidden" data-action="importLibraryFile" data-on="change" data-prevent multiple>
                             </label>
-                            <button type="button" onclick="openSheetCameraScan()" class="btn-secondary text-sm">Scan with camera</button>
-                            <button type="button" onclick="toggleLibraryPaste()" class="btn-secondary text-sm">Paste a chart</button>
+                            <button type="button" data-action="openSheetCameraScan" class="btn-secondary text-sm">Scan with camera</button>
+                            <button type="button" data-action="toggleLibraryPaste" class="btn-secondary text-sm">Paste a chart</button>
                         </div>
                     </div>
 
@@ -695,19 +695,19 @@
                         <div class="sheets-detail-top">
                             <div class="min-w-0 flex-1">
                                 <input id="sheets-title-input" type="text" class="field-input sheets-title-input border border-app-border rounded-md px-3 py-2 text-lg font-semibold w-full"
-                                       onchange="saveSelectedSheetMeta()">
+                                       data-action="saveSelectedSheetMeta" data-on="change">
                                 <p id="sheets-meta-line" class="text-xs text-app-muted mt-1"></p>
                             </div>
                             <div class="sheets-detail-actions">
-                                <button type="button" id="sheets-favorite-btn" onclick="toggleSelectedSheetFavorite()" class="btn-secondary text-sm" aria-pressed="false">Favorite</button>
-                                <button type="button" onclick="duplicateSelectedSheet()" class="btn-secondary text-sm">Duplicate</button>
-                                <button type="button" onclick="removeSelectedSheet()" class="btn-secondary text-sm">Delete</button>
+                                <button type="button" id="sheets-favorite-btn" data-action="toggleSelectedSheetFavorite" class="btn-secondary text-sm" aria-pressed="false">Favorite</button>
+                                <button type="button" data-action="duplicateSelectedSheet" class="btn-secondary text-sm">Duplicate</button>
+                                <button type="button" data-action="removeSelectedSheet" class="btn-secondary text-sm">Delete</button>
                             </div>
                         </div>
 
                         <div class="sheets-folder-row">
                             <label class="text-xs text-app-muted uppercase tracking-wider" for="sheets-folder-select">Folder</label>
-                            <select id="sheets-folder-select" onchange="saveSelectedSheetFolder()" class="field-input border border-app-border rounded-md px-3 py-2 text-sm"></select>
+                            <select id="sheets-folder-select" data-action="saveSelectedSheetFolder" data-on="change" class="field-input border border-app-border rounded-md px-3 py-2 text-sm"></select>
                         </div>
 
                         <div class="sheets-detail-grid">
@@ -718,30 +718,30 @@
                                 </div>
                                 <div id="sheets-preview" class="sheets-preview"></div>
                                 <div id="sheets-page-controls" class="sheets-page-controls hidden" aria-live="polite">
-                                    <button type="button" id="sheets-page-prev" class="btn-secondary text-sm" onclick="shiftSheetPreviewPage(-1)" aria-label="Previous page">Prev</button>
+                                    <button type="button" id="sheets-page-prev" class="btn-secondary text-sm" data-action="shiftSheetPreviewPage" data-args='[-1]' aria-label="Previous page">Prev</button>
                                     <span id="sheets-page-label" class="text-sm text-app-muted">Page 1 of 1</span>
-                                    <button type="button" id="sheets-page-next" class="btn-secondary text-sm" onclick="shiftSheetPreviewPage(1)" aria-label="Next page">Next</button>
+                                    <button type="button" id="sheets-page-next" class="btn-secondary text-sm" data-action="shiftSheetPreviewPage" data-args='[1]' aria-label="Next page">Next</button>
                                     <label class="btn-secondary text-sm cursor-pointer">
                                         Add page
-                                        <input id="sheets-add-page-input" type="file" accept=".png,.jpg,.jpeg,.webp,.pdf,image/*,application/pdf" class="hidden" onchange="addPagesToSelectedSheet(event)" multiple>
+                                        <input id="sheets-add-page-input" type="file" accept=".png,.jpg,.jpeg,.webp,.pdf,image/*,application/pdf" class="hidden" data-action="addPagesToSelectedSheet" data-on="change" data-prevent multiple>
                                     </label>
                                 </div>
                                 <label class="block text-xs text-app-muted uppercase tracking-wider mt-3 mb-2" for="sheets-notes-input">Notes</label>
                                 <textarea id="sheets-notes-input" rows="3" class="field-input w-full border border-app-border rounded-md px-3 py-2 text-sm"
                                           placeholder="Capo, feel, arrangement notes…"
-                                          onchange="saveSelectedSheetMeta()"></textarea>
+                                          data-action="saveSelectedSheetMeta" data-on="change"></textarea>
                                 <label class="block text-xs text-app-muted uppercase tracking-wider mt-3 mb-2" for="sheets-tags-input">Tags</label>
                                 <input id="sheets-tags-input" type="text" class="field-input w-full border border-app-border rounded-md px-3 py-2 text-sm"
                                        placeholder="acoustic, worship, easy — comma separated"
-                                       onchange="saveSelectedSheetMeta()">
+                                       data-action="saveSelectedSheetMeta" data-on="change">
                             </div>
 
                             <div class="sheets-chords-block">
                                 <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
                                     <p class="text-xs text-app-muted uppercase tracking-wider">Chords</p>
                                     <div class="flex flex-wrap gap-2">
-                                        <button type="button" onclick="reextractSelectedSheet()" class="btn-secondary text-sm">Extract / edit</button>
-                                        <button type="button" id="sheets-practice-btn" onclick="practiceSelectedSheet()" class="btn-primary text-sm" disabled>Practice changes</button>
+                                        <button type="button" data-action="reextractSelectedSheet" class="btn-secondary text-sm">Extract / edit</button>
+                                        <button type="button" id="sheets-practice-btn" data-action="practiceSelectedSheet" class="btn-primary text-sm" disabled>Practice changes</button>
                                     </div>
                                 </div>
                                 <div id="sheets-chord-chips" class="sheets-chord-chips"></div>
@@ -750,20 +750,20 @@
                                     <p id="library-review-title" class="text-xs text-app-muted mt-1"></p>
                                     <div id="library-review-list" class="library-review-list"></div>
                                     <div class="library-item__actions">
-                                        <button type="button" onclick="addLibraryReviewChord()" class="btn-secondary text-sm">Add chord</button>
-                                        <button type="button" onclick="acceptLibraryReview()" class="btn-primary text-sm">Accept into bank</button>
-                                        <button type="button" onclick="cancelLibraryReview()" class="btn-secondary text-sm">Cancel</button>
+                                        <button type="button" data-action="addLibraryReviewChord" class="btn-secondary text-sm">Add chord</button>
+                                        <button type="button" data-action="acceptLibraryReview" class="btn-primary text-sm">Accept into bank</button>
+                                        <button type="button" data-action="cancelLibraryReview" class="btn-secondary text-sm">Cancel</button>
                                     </div>
                                 </div>
                                 <div class="sheets-detail-actions mt-3">
-                                    <button type="button" id="sheets-bank-btn" onclick="acceptSelectedSheetToBank()" class="btn-secondary text-sm" disabled>Add chords to bank</button>
-                                    <button type="button" onclick="openSelectedSheetChart()" class="btn-secondary text-sm">Edit chart text</button>
+                                    <button type="button" id="sheets-bank-btn" data-action="acceptSelectedSheetToBank" class="btn-secondary text-sm" disabled>Add chords to bank</button>
+                                    <button type="button" data-action="openSelectedSheetChart" class="btn-secondary text-sm">Edit chart text</button>
                                 </div>
                                 <div id="sheets-chart-editor" class="hidden mt-3 space-y-2">
                                     <textarea id="sheets-chart-text" rows="8" class="field-input w-full border border-app-border rounded-md px-3 py-2 text-sm font-mono"></textarea>
                                     <div class="flex flex-wrap gap-2">
-                                        <button type="button" onclick="saveSelectedSheetChart()" class="btn-primary text-sm">Save chart &amp; re-extract</button>
-                                        <button type="button" onclick="closeSelectedSheetChart()" class="btn-secondary text-sm">Close</button>
+                                        <button type="button" data-action="saveSelectedSheetChart" class="btn-primary text-sm">Save chart &amp; re-extract</button>
+                                        <button type="button" data-action="closeSelectedSheetChart" class="btn-secondary text-sm">Close</button>
                                     </div>
                                 </div>
                             </div>
@@ -776,40 +776,40 @@
                 <div class="sheets-fullscreen__toolbar">
                     <p id="sheets-fullscreen-title" class="sheets-fullscreen__title"></p>
                     <div class="sheets-fullscreen__left">
-                        <button type="button" id="sheets-edit-btn" class="btn-secondary text-sm" onclick="toggleSheetEditMode()">Edit</button>
+                        <button type="button" id="sheets-edit-btn" class="btn-secondary text-sm" data-action="toggleSheetEditMode">Edit</button>
                         <div id="sheets-edit-controls" class="sheets-edit-controls hidden" hidden>
                             <div class="sheets-edit-tools" role="group" aria-label="Edit tools">
-                                <button type="button" id="sheets-tool-draw" class="btn-secondary text-sm is-active" onclick="setSheetEditTool('draw')">Draw</button>
-                                <button type="button" id="sheets-tool-highlight" class="btn-secondary text-sm" onclick="setSheetEditTool('highlight')">Highlight</button>
-                                <button type="button" id="sheets-tool-crop" class="btn-secondary text-sm" onclick="setSheetEditTool('crop')">Crop</button>
-                                <button type="button" id="sheets-tool-erase" class="btn-secondary text-sm" onclick="setSheetEditTool('erase')">Erase</button>
+                                <button type="button" id="sheets-tool-draw" class="btn-secondary text-sm is-active" data-action="setSheetEditTool" data-args='["draw"]'>Draw</button>
+                                <button type="button" id="sheets-tool-highlight" class="btn-secondary text-sm" data-action="setSheetEditTool" data-args='["highlight"]'>Highlight</button>
+                                <button type="button" id="sheets-tool-crop" class="btn-secondary text-sm" data-action="setSheetEditTool" data-args='["crop"]'>Crop</button>
+                                <button type="button" id="sheets-tool-erase" class="btn-secondary text-sm" data-action="setSheetEditTool" data-args='["erase"]'>Erase</button>
                             </div>
                             <div class="sheets-edit-colors" role="group" aria-label="Ink color">
-                                <button type="button" class="sheets-edit-swatch is-active" data-color="#000000" style="--swatch:#000000" onclick="setSheetEditColor('#000000')" aria-label="Black"></button>
-                                <button type="button" class="sheets-edit-swatch sheets-edit-swatch--light" data-color="#ffffff" style="--swatch:#ffffff" onclick="setSheetEditColor('#ffffff')" aria-label="White"></button>
-                                <button type="button" class="sheets-edit-swatch" data-color="#e11d48" style="--swatch:#e11d48" onclick="setSheetEditColor('#e11d48')" aria-label="Red"></button>
+                                <button type="button" class="sheets-edit-swatch is-active" data-color="#000000" style="--swatch:#000000" data-action="setSheetEditColor" data-args='["#000000"]' aria-label="Black"></button>
+                                <button type="button" class="sheets-edit-swatch sheets-edit-swatch--light" data-color="#ffffff" style="--swatch:#ffffff" data-action="setSheetEditColor" data-args='["#ffffff"]' aria-label="White"></button>
+                                <button type="button" class="sheets-edit-swatch" data-color="#e11d48" style="--swatch:#e11d48" data-action="setSheetEditColor" data-args='["#e11d48"]' aria-label="Red"></button>
                                 <label class="sheets-edit-color-wheel" title="Color wheel">
                                     <input id="sheets-color-wheel" type="color" value="#000000"
-                                           oninput="setSheetEditColor(this.value)" aria-label="Custom color">
+                                           data-action="setSheetEditColor" data-on="input" data-args-from="value" aria-label="Custom color">
                                 </label>
                             </div>
                             <label class="sheets-edit-brush" for="sheets-brush-size">
                                 <span>Size</span>
                                 <input id="sheets-brush-size" type="range" min="25" max="300" value="100" step="5"
-                                       oninput="setSheetEditBrushSize(this.value)" aria-label="Brush size">
+                                       data-action="setSheetEditBrushSize" data-on="input" data-args-from="value" aria-label="Brush size">
                             </label>
-                            <button type="button" class="btn-secondary text-sm" onclick="undoSheetEdit()">Undo</button>
-                            <button type="button" class="btn-secondary text-sm" onclick="clearSheetEditMarks()">Clear</button>
-                            <button type="button" class="btn-primary text-sm" onclick="saveSheetEdit()">Save</button>
+                            <button type="button" class="btn-secondary text-sm" data-action="undoSheetEdit">Undo</button>
+                            <button type="button" class="btn-secondary text-sm" data-action="clearSheetEditMarks">Clear</button>
+                            <button type="button" class="btn-primary text-sm" data-action="saveSheetEdit">Save</button>
                         </div>
                     </div>
                     <div class="sheets-fullscreen__actions">
                         <div id="sheets-fullscreen-pages" class="sheets-page-controls sheets-page-controls--fullscreen hidden">
-                            <button type="button" class="btn-secondary text-sm" onclick="shiftSheetPreviewPage(-1)" aria-label="Previous page">Prev</button>
+                            <button type="button" class="btn-secondary text-sm" data-action="shiftSheetPreviewPage" data-args='[-1]' aria-label="Previous page">Prev</button>
                             <span id="sheets-fullscreen-page-label" class="text-sm text-app-muted">Page 1 of 1</span>
-                            <button type="button" class="btn-secondary text-sm" onclick="shiftSheetPreviewPage(1)" aria-label="Next page">Next</button>
+                            <button type="button" class="btn-secondary text-sm" data-action="shiftSheetPreviewPage" data-args='[1]' aria-label="Next page">Next</button>
                         </div>
-                        <button type="button" class="btn-secondary text-sm" onclick="closeSheetFullscreen()">Exit full screen</button>
+                        <button type="button" class="btn-secondary text-sm" data-action="closeSheetFullscreen">Exit full screen</button>
                     </div>
                 </div>
                 <div id="sheets-fullscreen-stage" class="sheets-fullscreen__stage"></div>
@@ -828,12 +828,12 @@
 
             <div class="practice-room-card bg-app-card border border-app-border rounded-lg p-5 sm:p-6 space-y-5">
                 <div class="flex flex-wrap gap-3 items-center">
-                    <button type="button" id="practice-mode-chord" onclick="setPracticeMode('chord')" class="px-4 py-2 rounded-md text-sm font-medium bg-app-accent text-white">Chord transitions</button>
-                    <button type="button" id="practice-mode-strum" onclick="setPracticeMode('strum')" class="px-4 py-2 rounded-md text-sm font-medium border border-app-border text-app-muted hover:text-app-text">Strumming</button>
+                    <button type="button" id="practice-mode-chord" data-action="setPracticeMode" data-args='["chord"]' class="px-4 py-2 rounded-md text-sm font-medium bg-app-accent text-white">Chord transitions</button>
+                    <button type="button" id="practice-mode-strum" data-action="setPracticeMode" data-args='["strum"]' class="px-4 py-2 rounded-md text-sm font-medium border border-app-border text-app-muted hover:text-app-text">Strumming</button>
                     <div id="practice-order-controls" class="practice-order-controls hidden">
                         <span class="text-xs text-app-muted uppercase tracking-wider">Order</span>
-                        <button type="button" id="practice-order-sequence" onclick="setPracticeOrder('sequence')" class="btn-secondary text-sm is-active">In order</button>
-                        <button type="button" id="practice-order-random" onclick="setPracticeOrder('random')" class="btn-secondary text-sm">Random</button>
+                        <button type="button" id="practice-order-sequence" data-action="setPracticeOrder" data-args='["sequence"]' class="btn-secondary text-sm is-active">In order</button>
+                        <button type="button" id="practice-order-random" data-action="setPracticeOrder" data-args='["random"]' class="btn-secondary text-sm">Random</button>
                     </div>
                     <p id="practice-override-label" class="text-sm text-app-muted"></p>
                 </div>
@@ -842,15 +842,15 @@
                     <div>
                         <p id="practice-transpose-label" class="block text-xs text-app-muted uppercase tracking-wider mb-2">Transpose</p>
                         <div class="flex items-center gap-2" role="group" aria-labelledby="practice-transpose-label">
-                            <button type="button" onclick="nudgeTranspose(-1)" class="touch-target border border-app-border hover:bg-app-field px-3 py-2 rounded-md text-sm" aria-label="Transpose down one semitone">−1</button>
+                            <button type="button" data-action="nudgeTranspose" data-args='[-1]' class="touch-target border border-app-border hover:bg-app-field px-3 py-2 rounded-md text-sm" aria-label="Transpose down one semitone">−1</button>
                             <span id="practice-transpose" class="min-w-[4rem] text-center font-medium">0</span>
-                            <button type="button" onclick="nudgeTranspose(1)" class="touch-target border border-app-border hover:bg-app-field px-3 py-2 rounded-md text-sm" aria-label="Transpose up one semitone">+1</button>
+                            <button type="button" data-action="nudgeTranspose" data-args='[1]' class="touch-target border border-app-border hover:bg-app-field px-3 py-2 rounded-md text-sm" aria-label="Transpose up one semitone">+1</button>
                         </div>
                         <p id="practice-transpose-hint" class="text-xs text-app-muted mt-2 hidden">Transpose clamped to ±6 semitones.</p>
                     </div>
                     <div>
                         <p id="practice-ands-label" class="block text-xs text-app-muted uppercase tracking-wider mb-2">Count</p>
-                        <button type="button" id="practice-ands-btn" onclick="togglePracticeAnds()"
+                        <button type="button" id="practice-ands-btn" data-action="togglePracticeAnds"
                                 class="touch-target border border-app-border hover:bg-app-field px-3 py-2 rounded-md text-sm font-medium min-w-[2.75rem]"
                                 aria-pressed="false" aria-labelledby="practice-ands-label"
                                 title="Include &amp; between downbeats">
@@ -860,13 +860,13 @@
                     <div>
                         <label class="block text-xs text-app-muted uppercase tracking-wider mb-2" for="practice-bpm-input">BPM</label>
                         <div class="flex items-center gap-1.5" role="group" aria-label="Tempo">
-                            <button type="button" onclick="nudgePracticeBpm(-5)" class="touch-target border border-app-border hover:bg-app-field px-2.5 py-2 rounded-md text-sm" aria-label="Decrease BPM by 5">−5</button>
-                            <button type="button" onclick="nudgePracticeBpm(-1)" class="touch-target border border-app-border hover:bg-app-field px-2.5 py-2 rounded-md text-sm" aria-label="Decrease BPM by 1">−1</button>
+                            <button type="button" data-action="nudgePracticeBpm" data-args='[-5]' class="touch-target border border-app-border hover:bg-app-field px-2.5 py-2 rounded-md text-sm" aria-label="Decrease BPM by 5">−5</button>
+                            <button type="button" data-action="nudgePracticeBpm" data-args='[-1]' class="touch-target border border-app-border hover:bg-app-field px-2.5 py-2 rounded-md text-sm" aria-label="Decrease BPM by 1">−1</button>
                             <input id="practice-bpm-input" type="number" min="40" max="180" value="85"
-                                   onchange="onPracticeBpmChange()"
+                                   data-action="onPracticeBpmChange" data-on="change"
                                    class="field-input w-20 border border-app-border rounded-md px-2 py-2.5 text-sm text-center">
-                            <button type="button" onclick="nudgePracticeBpm(1)" class="touch-target border border-app-border hover:bg-app-field px-2.5 py-2 rounded-md text-sm" aria-label="Increase BPM by 1">+1</button>
-                            <button type="button" onclick="nudgePracticeBpm(5)" class="touch-target border border-app-border hover:bg-app-field px-2.5 py-2 rounded-md text-sm" aria-label="Increase BPM by 5">+5</button>
+                            <button type="button" data-action="nudgePracticeBpm" data-args='[1]' class="touch-target border border-app-border hover:bg-app-field px-2.5 py-2 rounded-md text-sm" aria-label="Increase BPM by 1">+1</button>
+                            <button type="button" data-action="nudgePracticeBpm" data-args='[5]' class="touch-target border border-app-border hover:bg-app-field px-2.5 py-2 rounded-md text-sm" aria-label="Increase BPM by 5">+5</button>
                         </div>
                         <span id="practice-bpm" class="hidden">85 BPM</span>
                     </div>
@@ -874,7 +874,7 @@
 
                 <div id="practice-stage-shell" class="practice-stage-shell">
                     <div class="practice-stage-toolbar">
-                        <button type="button" id="practice-fullscreen-btn" onclick="togglePracticeFullscreen()" class="btn-secondary text-sm" aria-pressed="false">
+                        <button type="button" id="practice-fullscreen-btn" data-action="togglePracticeFullscreen" class="btn-secondary text-sm" aria-pressed="false">
                             <i data-lucide="maximize" class="w-4 h-4 inline-block mr-1" aria-hidden="true"></i>
                             <span id="practice-fullscreen-label">Full screen</span>
                         </button>
@@ -882,23 +882,23 @@
                     <div id="practice-stage" class="practice-stage-canvas flex items-center justify-center py-10 bg-app-field rounded-lg border border-app-border min-h-[18rem]"></div>
                 </div>
                 <div class="practice-status-row">
-                    <button type="button" id="practice-page-prev" onclick="shiftPracticeChordPage(-1)" class="practice-page-nav" aria-label="Previous chord set" hidden>
+                    <button type="button" id="practice-page-prev" data-action="shiftPracticeChordPage" data-args='[-1]' class="practice-page-nav" aria-label="Previous chord set" hidden>
                         <i data-lucide="chevron-left" class="w-4 h-4" aria-hidden="true"></i>
                     </button>
                     <p id="practice-status" class="text-sm text-app-muted text-center">Ready — press Start to begin a timed session.</p>
-                    <button type="button" id="practice-page-next" onclick="shiftPracticeChordPage(1)" class="practice-page-nav" aria-label="Next chord set" hidden>
+                    <button type="button" id="practice-page-next" data-action="shiftPracticeChordPage" data-args='[1]' class="practice-page-nav" aria-label="Next chord set" hidden>
                         <i data-lucide="chevron-right" class="w-4 h-4" aria-hidden="true"></i>
                     </button>
                 </div>
 
                 <div class="grid grid-cols-3 gap-3 max-w-3xl mx-auto w-full">
-                    <button type="button" id="practice-start-btn" onclick="togglePracticeRun()" class="btn-primary">
+                    <button type="button" id="practice-start-btn" data-action="togglePracticeRun" class="btn-primary">
                         Start
                     </button>
-                    <button type="button" id="practice-complete-btn" onclick="completePracticeSession()" class="btn-secondary">
+                    <button type="button" id="practice-complete-btn" data-action="completePracticeSession" class="btn-secondary">
                         Complete
                     </button>
-                    <button type="button" onclick="logCurrentPractice()" class="btn-secondary text-app-muted text-sm">
+                    <button type="button" data-action="logCurrentPractice" class="btn-secondary text-app-muted text-sm">
                         Log only
                     </button>
                 </div>
@@ -914,7 +914,7 @@
                     <div class="practice-tray-block">
                         <div class="flex items-center justify-between gap-2 mb-2">
                             <p class="text-xs text-app-muted uppercase tracking-wider">Exercise order</p>
-                            <button type="button" class="btn-secondary text-sm" onclick="clearPracticeSequence()">Clear</button>
+                            <button type="button" class="btn-secondary text-sm" data-action="clearPracticeSequence">Clear</button>
                         </div>
                         <div id="practice-sequence"
                              class="practice-sequence"
@@ -935,14 +935,14 @@
             <header class="assistant-panel-header">
                 <h2 class="assistant-panel-title">Ask Riffle</h2>
                 <div class="assistant-panel-actions">
-                    <button type="button" id="assistant-clear" class="assistant-text-btn" onclick="clearAssistantChat()">Clear</button>
-                    <button type="button" class="assistant-icon-btn" onclick="toggleAssistantPanel(false)" aria-label="Close assistant">
+                    <button type="button" id="assistant-clear" class="assistant-text-btn" data-action="clearAssistantChat">Clear</button>
+                    <button type="button" class="assistant-icon-btn" data-action="toggleAssistantPanel" data-args='[false]' aria-label="Close assistant">
                         <i data-lucide="x" class="w-4 h-4"></i>
                     </button>
                 </div>
             </header>
             <div id="assistant-messages" class="assistant-messages" role="log" aria-live="polite"></div>
-            <form id="assistant-form" class="assistant-form" onsubmit="sendAssistantMessage(event)">
+            <form id="assistant-form" class="assistant-form" data-action="sendAssistantMessage" data-on="submit" data-prevent>
                 <label class="sr-only" for="assistant-input">Ask a guitar question</label>
                 <input id="assistant-input" type="text" autocomplete="off"
                        placeholder="What is Travis picking?"
@@ -950,7 +950,7 @@
                 <button type="submit" id="assistant-send" class="btn-primary assistant-send">Send</button>
             </form>
         </div>
-        <button type="button" id="assistant-launcher" class="assistant-launcher" onclick="toggleAssistantPanel()"
+        <button type="button" id="assistant-launcher" class="assistant-launcher" data-action="toggleAssistantPanel"
                 aria-expanded="false" aria-controls="assistant-panel">
             <i data-lucide="message-circle" class="w-5 h-5" aria-hidden="true"></i>
             <span>Ask</span>

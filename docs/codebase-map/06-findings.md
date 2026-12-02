@@ -308,15 +308,15 @@ Value-to-risk ordered; batches are independent unless noted.
 
 ### Batch C — Structural (after A)
 10. **TEST-001** — profile-store tests — **DONE** (`tests/unit/profile-store.test.js`)
-11. **DUP-003 / PAT-003** — unify HTML escape util  
-12. **PERF-002 / PERF-003** — scoped icons + selective render  
-13. **SPAG-002** — event delegation  
-14. **SPAG-001** — split `app.js` by feature (depends on 13 ideally)  
-15. **SPAG-003** — split exercises content  
+11. **DUP-003 / PAT-003** — unify HTML escape util — **DONE** (`src/ui/html.js`)
+12. **PERF-002 / PERF-003** — scoped icons + selective render — **DONE** (`refreshIcons(root)`; `renderAll(sections?)`)
+13. **SPAG-002** — event delegation — **DONE** (`data-action` + `dom-actions.js`; drag still on `window`)
+14. **SPAG-001** — split `app.js` by feature — **PARTIAL** (extracted `ui/html`, `ui/icons`, `ui/dom-actions`; full view controllers still deferred)
+15. **SPAG-003** — split exercises content — **DONE** (`src/domain/lesson-content.js`)
 
 ### Batch D — Longer horizon
-16. **TEST-002** — smoke E2E with existing Playwright dep  
-17. **PAT-004** — gradual typing  
-18. **DEAD-003 / DEAD-004** — dependency/spec cleanup  
+16. **TEST-002** — smoke E2E with existing Playwright dep — **DONE** (`npm run test:e2e`)
+17. **PAT-004** — gradual typing — **PARTIAL** (`// @ts-check` on `skill-check.js`, `transpose.js`)
+18. **DEAD-003 / DEAD-004** — dependency/spec cleanup — **DONE** (keep Playwright for e2e/Impeccable; mark 004 unimplemented)
 
 Batches A and B can proceed without waiting on C. Batch C should land behind tests (TEST-001) where possible.

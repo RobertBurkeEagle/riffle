@@ -1,4 +1,4 @@
-import { LESSON_CONTENT } from './exercises.js';
+import { LESSON_CONTENT } from './lesson-content.js';
 import { normalizeFocus, parseKnownSongs } from './skill-check.js';
 
 export const GENRE_LABELS = {

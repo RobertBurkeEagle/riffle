@@ -1,3 +1,4 @@
+// @ts-check
 export const TRANSPOSE_MIN = -6;
 export const TRANSPOSE_MAX = 6;
 

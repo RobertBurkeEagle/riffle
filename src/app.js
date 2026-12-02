@@ -5,6 +5,15 @@ import {
   libraryItemHasEmbeddedMedia
 } from './storage/media-store.js';
 import {
+  escapeHtml,
+  escapeHtmlText,
+  escapeAttrHtml,
+  escapeJsString,
+  dataAction
+} from './ui/html.js';
+import { refreshIcons } from './ui/icons.js';
+import { bindDomActions, registerDomActions } from './ui/dom-actions.js';
+import {
   SKILL_QUESTIONS,
   FOCUS_OPTIONS,
   skillLevelFromScore,
@@ -377,7 +386,7 @@ async function enterApp(profile) {
   refreshPracticeSession();
   syncAssistantVisibility();
   if (!currentUser.skillCheckDone) openSkillCheck();
-  lucide.createIcons();
+  refreshIcons();
 }
 
 function signOut() {
@@ -397,7 +406,7 @@ function signOut() {
   document.getElementById('auth-form').reset();
   setAuthTab('signin');
   openDialog('auth-gate', { initialFocus: '#auth-email' });
-  lucide.createIcons();
+  refreshIcons();
 }
 
 /* ——— Onboarding wizard ——— */
@@ -579,14 +588,6 @@ function advanceSkillCheck() {
     return;
   }
   renderSkillCheckStep();
-}
-
-function escapeHtml(value = '') {
-  return String(value)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
 }
 
 function rebuildLearningPrompt(opts = {}) {
@@ -791,13 +792,13 @@ function renderRoadmap({ preserveSelection = null } = {}) {
           const active = rm.id === currentUser.activeRoadmapId;
           return `
           <div class="inline-flex items-center gap-1">
-            <button type="button" onclick="selectRoadmapLine('${rm.id}')"
+            <button type="button" ${dataAction('selectRoadmapLine', rm.id)}
               class="px-3 py-1.5 rounded-md text-sm font-medium border ${
                 active
                   ? 'border-app-accent bg-app-field text-app-accent'
                   : 'border-app-border text-app-muted hover:text-app-text'
               }">${escapeHtml(rm.title)}</button>
-            <button type="button" onclick="deleteRoadmapLine('${rm.id}')"
+            <button type="button" ${dataAction('deleteRoadmapLine', rm.id)}
               class="px-2 py-1.5 rounded-md text-xs text-app-muted hover:text-app-text border border-transparent hover:border-app-border"
               aria-label="Delete ${escapeHtml(rm.title)}">×</button>
           </div>`;
@@ -874,7 +875,7 @@ function renderRoadmap({ preserveSelection = null } = {}) {
                       }"
                            ${
                              clickable
-                               ? `onclick="openLesson('${phase.id}','${lesson.id}')"`
+                               ? dataAction('openLesson', phase.id, lesson.id)
                                : ''
                            }>
                         <div class="flex items-center">
@@ -897,7 +898,7 @@ function renderRoadmap({ preserveSelection = null } = {}) {
         .join('')}
     </div>
   `;
-  lucide.createIcons();
+  refreshIcons();
 }
 
 function stopLessonTimer() {
@@ -1083,7 +1084,7 @@ function renderLessonPlayer() {
   if (completeBtn) {
     completeBtn.disabled = !allStepsComplete(lesson.stepsDone, steps.length);
   }
-  lucide.createIcons();
+  refreshIcons();
 }
 
 function openLesson(phaseId, lessonId, roadmapId) {
@@ -1172,7 +1173,7 @@ function syncAssistantVisibility() {
   panel.hidden = !assistantPanelOpen;
   launcher.setAttribute('aria-expanded', assistantPanelOpen ? 'true' : 'false');
   if (assistantPanelOpen) renderAssistantMessages();
-  lucide.createIcons();
+  refreshIcons();
 }
 
 function renderAssistantMessages() {
@@ -1547,7 +1548,7 @@ function renderPracticeTray() {
                 data-symbol="${escapeAttrHtml(symbol)}"
                 ondragstart="onPracticePaletteDragStart(event)"
                 ondragend="onPracticeTrayDragEnd(event)"
-                onclick="appendPracticeChord('${escapeJsString(symbol)}')"
+                ${dataAction('appendPracticeChord', symbol)}
                 title="Drag or click to add">${escapeHtmlText(symbol)}</button>`
       )
       .join('');
@@ -1568,7 +1569,7 @@ function renderPracticeTray() {
              ondragend="onPracticeTrayDragEnd(event)">
           <span>${escapeHtmlText(symbol)}</span>
           <button type="button" class="practice-tray-chip__remove" aria-label="Remove ${escapeAttrHtml(symbol)}"
-                  onclick="event.stopPropagation(); removePracticeChordAt(${index})">×</button>
+                  ${dataAction('removePracticeChordAt', index)} data-stop>×</button>
         </div>`
       )
       .join('');
@@ -1691,7 +1692,7 @@ function toggleShellRail() {
     btn.setAttribute('aria-expanded', railCollapsed ? 'false' : 'true');
     btn.setAttribute('aria-label', railCollapsed ? 'Expand navigation' : 'Collapse navigation');
   }
-  lucide.createIcons();
+  refreshIcons();
 }
 
 function syncPracticeFullscreenUi() {
@@ -1704,7 +1705,7 @@ function syncPracticeFullscreenUi() {
   const icon = btn?.querySelector('[data-lucide]');
   if (icon) {
     icon.setAttribute('data-lucide', practiceFullscreen ? 'minimize' : 'maximize');
-    lucide.createIcons();
+    refreshIcons();
   }
 }
 
@@ -1899,7 +1900,7 @@ function syncPracticePageNav() {
   next.hidden = !show;
   prev.disabled = !show;
   next.disabled = !show;
-  lucide.createIcons();
+  refreshIcons();
 }
 
 function shiftPracticeChordPage(delta) {
@@ -1923,7 +1924,7 @@ function renderPracticeStage() {
     includeAnds: practiceIncludeAnds && practiceSession.mode === 'chord'
   });
   syncPracticePageNav();
-  lucide.createIcons();
+  refreshIcons();
 }
 
 function pausePracticeTimer() {
@@ -2026,7 +2027,7 @@ function completePracticeSession() {
   refreshPracticeSession();
   document.getElementById('practice-status').textContent =
     'Session completed and logged. Press Start for another round.';
-  renderAll();
+  renderAll(['sidebar', 'dashboard']);
 }
 
 function openPractice(
@@ -2073,7 +2074,7 @@ function logCurrentPractice() {
   });
   persistCurrentUser();
   schedulePromptRefresh();
-  renderAll();
+  renderAll(['sidebar', 'dashboard']);
   const status = document.getElementById('practice-status');
   if (status) status.textContent = 'Practice logged to your local profile.';
 }
@@ -2382,7 +2383,7 @@ function selectCorridorStation(stationId, { silent, svgRoot, syncList = true } =
     }
   }
 
-  if (!silent) lucide.createIcons();
+  if (!silent) refreshIcons();
 }
 
 function renderRoadmapKeepingSelection(stationId) {
@@ -2737,7 +2738,7 @@ function renderChordFinder() {
   rootsEl.innerHTML = CHORD_ROOTS.map(
     (root) => `
     <button type="button" class="chord-finder-chip${root === finderRoot ? ' is-active is-root' : ''}"
-            onclick="setFinderRoot('${root}')">${root}</button>`
+            ${dataAction('setFinderRoot', root)}>${root}</button>`
   ).join('');
 
   qualsEl.innerHTML = groups
@@ -2750,7 +2751,7 @@ function renderChordFinder() {
             .map(
               (q) => `
             <button type="button" class="chord-finder-chip${q.id === finderQuality ? ' is-active is-quality' : ''}"
-                    onclick="setFinderQuality('${q.id}')">${q.label}</button>`
+                    ${dataAction('setFinderQuality', q.id)}>${q.label}</button>`
             )
             .join('')}
         </div>
@@ -2810,7 +2811,7 @@ function renderChordFinder() {
         .map(
           (v, i) => `
           <button type="button" class="chord-finder-grid__item${i === finderVariation ? ' is-active' : ''}"
-                  onclick="setFinderVariation(${i})">
+                  ${dataAction('setFinderVariation', i)}>
             ${renderChordDiagramHtml(v, {
               size: 'md',
               active: i === finderVariation,
@@ -2829,7 +2830,7 @@ function renderChordFinder() {
       .map(
         (v, i) => `
       <button type="button" class="chord-finder-chip${i === finderVariation ? ' is-active' : ''}"
-              onclick="setFinderVariation(${i})" title="${(v.notesText || '').replace(/"/g, '')}">${i + 1}</button>`
+              ${dataAction('setFinderVariation', i)} title="${(v.notesText || '').replace(/"/g, '')}">${i + 1}</button>`
       )
       .join('');
   }
@@ -2840,10 +2841,6 @@ function renderChordFinder() {
   }
 
   renderChordBankList();
-}
-
-function escapeJsString(value) {
-  return String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
 function renderChordBankList() {
@@ -2868,7 +2865,7 @@ function renderChordBankList() {
         .map((entry) => {
           const symbol = String(entry.symbol || entry.normalized || entry);
           const selected = bankSelectionOrdered.includes(symbol);
-          return `<li><button type="button" class="chord-finder-chip${selected ? ' is-selected' : ''}" onclick="toggleBankSelection('${escapeJsString(symbol)}')">${symbol}</button></li>`;
+          return `<li><button type="button" class="chord-finder-chip${selected ? ' is-selected' : ''}" ${dataAction('toggleBankSelection', symbol)}>${symbol}</button></li>`;
         })
         .join('');
     }
@@ -2894,18 +2891,6 @@ function renderChordBankList() {
         .join('');
     }
   }
-}
-
-function escapeHtmlText(s) {
-  return String(s)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function escapeAttrHtml(s) {
-  return escapeHtmlText(s).replace(/'/g, '&#39;');
 }
 
 function toggleBankSelection(symbol) {
@@ -3433,7 +3418,7 @@ function sheetListItemHtml(item) {
     <li role="listitem">
       <button type="button" class="sheets-list-item${active}" draggable="true"
               data-sheet-id="${escapeAttrHtml(item.id)}"
-              onclick="selectSheet('${escapeJsString(item.id)}')"
+              ${dataAction('selectSheet', item.id)}
               ondragstart="onSheetDragStart(event, '${escapeJsString(item.id)}')"
               ondragend="onSheetDragEnd(event)">
         <div class="sheets-list-item__title">
@@ -3458,7 +3443,7 @@ function folderColorSwatchesHtml(folderId, activeColor) {
     `<button type="button" class="sheets-folder-swatch sheets-folder-swatch--none${noneActive}"
              title="No color"
              aria-label="No color"
-             onclick="setLibraryFolderColor('${escapeJsString(folderId)}', null)"></button>`
+             ${dataAction('setLibraryFolderColor', folderId, null)}></button>`
   ];
   for (const color of FOLDER_COLORS) {
     const active = activeColor === color.id ? ' is-active' : '';
@@ -3467,9 +3452,7 @@ function folderColorSwatchesHtml(folderId, activeColor) {
                style="--folder-swatch:${escapeAttrHtml(color.hex)}"
                title="${escapeAttrHtml(color.label)}"
                aria-label="${escapeAttrHtml(color.label)}"
-               onclick="setLibraryFolderColor('${escapeJsString(folderId)}', '${escapeJsString(
-                 color.id
-               )}')"></button>`
+               ${dataAction('setLibraryFolderColor', folderId, color.id)}></button>`
     );
   }
   return `<div class="sheets-folder-swatches" role="group" aria-label="Folder colors">${swatches.join(
@@ -3497,13 +3480,15 @@ function folderGroupHtml(folderId, name, items, { canEdit = false, color = null 
          <button type="button" class="sheets-folder-action${
            colorOpen ? ' is-active' : ''
          }" aria-expanded="${colorOpen ? 'true' : 'false'}"
-                 onclick="toggleLibraryFolderColorPicker('${escapeJsString(folderId)}')">Color</button>
-         <button type="button" class="sheets-folder-action" onclick="renameLibraryFolder('${escapeJsString(
+                 ${dataAction('toggleLibraryFolderColorPicker', folderId)}>Color</button>
+         <button type="button" class="sheets-folder-action" ${dataAction(
+           'renameLibraryFolder',
            folderId
-         )}')">Rename</button>
-         <button type="button" class="sheets-folder-action" onclick="removeLibraryFolder('${escapeJsString(
+         )}>Rename</button>
+         <button type="button" class="sheets-folder-action" ${dataAction(
+           'removeLibraryFolder',
            folderId
-         )}')">Delete</button>
+         )}>Delete</button>
          ${
            colorOpen
              ? folderColorSwatchesHtml(folderId, color)
@@ -3525,9 +3510,9 @@ function folderGroupHtml(folderId, name, items, { canEdit = false, color = null 
          ondrop="onSheetFolderDrop(event, '${escapeJsString(folderId)}')">
       <div class="sheets-folder-bar">
         <button type="button" class="sheets-folder-head" ${folderDragAttrs}
-                onclick="toggleLibraryFolderExpanded('${escapeJsString(
-                  folderId
-                )}')" aria-expanded="${expanded ? 'true' : 'false'}">
+                ${dataAction('toggleLibraryFolderExpanded', folderId)} aria-expanded="${
+                  expanded ? 'true' : 'false'
+                }">
           <span class="sheets-folder-head__chevron" aria-hidden="true">${chevron}</span>
           <span class="sheets-folder-head__swatch" aria-hidden="true"></span>
           <span class="sheets-folder-head__name">${escapeHtmlText(name)}</span>
@@ -3564,7 +3549,7 @@ function renderLibraryReview() {
         <input type="text" value="${escapeAttrHtml(symbol)}"
                onchange="updateLibraryReviewChord(${index}, this.value)"
                class="field-input border border-app-border rounded-md px-2 py-1.5 text-sm">
-        <button type="button" class="btn-secondary text-sm" onclick="removeLibraryReviewChord(${index})">Remove</button>
+        <button type="button" class="btn-secondary text-sm" ${dataAction('removeLibraryReviewChord', index)}>Remove</button>
       </div>`
     )
     .join('');
@@ -3723,7 +3708,7 @@ function renderSheets() {
   renderSheetsStats();
   renderSheetsList();
   renderSheetsDetail();
-  lucide.createIcons();
+  refreshIcons();
 }
 
 function onSheetsQueryChange() {
@@ -4061,7 +4046,7 @@ function syncSheetCameraUi() {
         <div class="sheet-camera-thumb">
           <img src="${escapeAttrHtml(page)}" alt="Page ${index + 1}">
           <button type="button" class="sheet-camera-thumb__remove" aria-label="Remove page ${index + 1}"
-                  onclick="removeSheetCameraPage(${index})">×</button>
+                  ${dataAction('removeSheetCameraPage', index)}>×</button>
         </div>`
       )
       .join('');
@@ -4104,7 +4089,7 @@ async function openSheetCameraScan() {
   setSheetCameraStatus('Starting camera…');
   openDialog('sheet-camera-modal', { initialFocus: '#sheet-camera-capture-btn' });
   syncSheetCameraUi();
-  lucide.createIcons();
+  refreshIcons();
   try {
     await startSheetCameraStream();
     setSheetCameraStatus('Align the sheet in frame, then capture.');
@@ -4652,19 +4637,29 @@ function saveSelectedSheetChart() {
   renderSheets();
 }
 
-function renderAll() {
+/**
+ * Re-render profile-backed panels. Pass section names to limit work (PERF-003):
+ * 'sidebar' | 'dashboard' | 'preferences' | 'roadmap' | 'library' | 'sheets' | 'assistant'
+ * @param {string[] | string | null} [sections]
+ */
+function renderAll(sections = null) {
   if (!currentUser) return;
   ensureProfileShape();
   (currentUser.roadmaps || []).forEach((rm) => refreshRoadmapAvailability(rm));
   currentUser.roadmap = getActiveRoadmap(currentUser);
-  renderSidebar();
-  renderDashboard();
-  renderPreferences();
-  renderRoadmap();
-  renderLibrary();
-  renderSheets();
-  syncAssistantVisibility();
-  lucide.createIcons();
+  const want =
+    sections == null ? null : new Set(Array.isArray(sections) ? sections : [sections]);
+  const run = (name, fn) => {
+    if (!want || want.has(name)) fn();
+  };
+  run('sidebar', renderSidebar);
+  run('dashboard', renderDashboard);
+  run('preferences', renderPreferences);
+  run('roadmap', renderRoadmap);
+  run('library', renderLibrary);
+  run('sheets', renderSheets);
+  run('assistant', syncAssistantVisibility);
+  refreshIcons(document.getElementById('app-shell') || document.body);
 }
 
 function switchView(viewId) {
@@ -4709,7 +4704,7 @@ function switchView(viewId) {
   if (viewId === 'sheets') renderSheets();
   if (viewId === 'dashboard') renderHubMap('overview');
   if (viewId === 'roadmap') renderRoadmap({ preserveSelection: selectedStationId });
-  lucide.createIcons();
+  refreshIcons(targetView || shell || document.body);
 }
 
 document.getElementById('pref-cloud').addEventListener('change', () => {
@@ -4787,7 +4782,7 @@ document.addEventListener('keydown', (event) => {
 });
 
 async function boot() {
-  lucide.createIcons();
+  refreshIcons();
   updateLocalClock();
   if (clockTimerId) clearInterval(clockTimerId);
   clockTimerId = setInterval(updateLocalClock, 30000);
@@ -4810,7 +4805,7 @@ async function boot() {
   }
 }
 
-Object.assign(window, {
+const domActions = {
   setAuthTab,
   handleAuthSubmit,
   continueAsGuest,
@@ -4853,13 +4848,6 @@ Object.assign(window, {
   appendPracticeChord,
   removePracticeChordAt,
   clearPracticeSequence,
-  onPracticePaletteDragStart,
-  onPracticeSeqDragStart,
-  onPracticeTrayDragEnd,
-  onPracticeSeqDragOver,
-  onPracticeSeqDrop,
-  onPracticeSeqItemDragOver,
-  onPracticeSeqItemDrop,
   setFinderRoot,
   setFinderQuality,
   setFinderVariation,
@@ -4869,10 +4857,6 @@ Object.assign(window, {
   practiceBankSelection,
   toggleBankSelection,
   clearBankSelection,
-  onBankDragStart,
-  onBankDragOver,
-  onBankDrop,
-  onBankDragEnd,
   addFinderChordToBank,
   toggleLibraryPaste,
   importLibraryPaste,
@@ -4893,13 +4877,6 @@ Object.assign(window, {
   toggleLibraryFolderColorPicker,
   toggleLibraryFolderExpanded,
   saveSelectedSheetFolder,
-  onSheetDragStart,
-  onSheetDragEnd,
-  onFolderDragStart,
-  onFolderDragEnd,
-  onSheetFolderDragOver,
-  onSheetFolderDragLeave,
-  onSheetFolderDrop,
   onSheetsQueryChange,
   selectSheet,
   openSheetFullscreen,
@@ -4938,6 +4915,32 @@ Object.assign(window, {
   toggleAssistantPanel,
   sendAssistantMessage,
   clearAssistantChat
+};
+
+registerDomActions(domActions);
+bindDomActions(document);
+
+// Drag/drop still uses window.* until a dedicated pointer-delegation pass.
+Object.assign(window, {
+  ...domActions,
+  onPracticePaletteDragStart,
+  onPracticeSeqDragStart,
+  onPracticeTrayDragEnd,
+  onPracticeSeqDragOver,
+  onPracticeSeqDrop,
+  onPracticeSeqItemDragOver,
+  onPracticeSeqItemDrop,
+  onBankDragStart,
+  onBankDragOver,
+  onBankDrop,
+  onBankDragEnd,
+  onSheetDragStart,
+  onSheetDragEnd,
+  onFolderDragStart,
+  onFolderDragEnd,
+  onSheetFolderDragOver,
+  onSheetFolderDragLeave,
+  onSheetFolderDrop
 });
 
 Object.defineProperty(window, 'skillCheckChoice', {

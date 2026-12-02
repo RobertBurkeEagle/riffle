@@ -60,8 +60,10 @@ Rules for future human/AI edits based on **what this repo actually does**, not a
 3. Escape user-controlled strings in `innerHTML` (`escapeHtmlText` / `escapeAttrHtml`).
 4. Never commit `.env`; use `.env.example` for new vars and document in `05-integrations.md`.
 5. Do not resurrect `backend/state.js` / `store.js` / `chords.js` — delete path is preferred (DUP/DEAD).
-6. Do not implement mic scoring unless explicitly doing spec **004** (camera ≠ mic).
-7. After domain changes: `npm test`. After UI: manual `npm start` smoke (auth → skill → practice → sheets).
+6. Do not implement mic scoring unless explicitly doing spec **004** (camera ≠ mic). Spec 004 is **unimplemented** — see `specs/README.md`.
+7. After domain changes: `npm test`. After UI: manual `npm start` smoke (auth → skill → practice → sheets). Optional: `npm run test:e2e`.
+8. Prefer `data-action` / `dataAction()` over new inline `onclick`; escape via `src/ui/html.js`; refresh icons with `refreshIcons(root)`.
+9. Library media belongs in IndexedDB (`media-store.js`); curriculum copy lives in `lesson-content.js`, not `exercises.js` session builders.
 
 ## Feature → primary touch points (cheat sheet)
 

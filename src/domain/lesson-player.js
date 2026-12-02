@@ -1,4 +1,4 @@
-import { LESSON_CONTENT, LESSON_DRILLS } from './exercises.js';
+import { LESSON_CONTENT, LESSON_DRILLS } from './lesson-content.js';
 import { transposeChord } from './transpose.js';
 import { msPerBeat as practiceMsPerBeat, parseStrumTokens } from './practice-runner.js';
 

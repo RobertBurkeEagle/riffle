@@ -1,3 +1,4 @@
+// @ts-check
 /** @typedef {'beginner' | 'intermediate' | 'advanced'} SkillLevel */
 /** @typedef {'technique' | 'songs' | 'balanced'} LearningFocus */
 
