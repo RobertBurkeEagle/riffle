@@ -1,6 +1,6 @@
 /**
  * Text chord-chart extraction → ExtractionResult.
- * Ported heuristics from backend/chords.js, normalized via chord-catalog.
+ * Chord-text heuristics (formerly in removed legacy backend/chords.js), normalized via chord-catalog.
  */
 
 import { normalizeSymbol, parseChordSymbol } from './chord-catalog.js';

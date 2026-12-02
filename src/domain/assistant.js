@@ -72,19 +72,30 @@ export function buildAssistantSystemPrompt(profile, ctx = {}) {
  * @returns {Promise<string>}
  */
 export async function askAssistant({ messages, profile, lessonTitle } = {}) {
-  const system = createAssistantMessage(
-    'system',
-    buildAssistantSystemPrompt(profile, { lessonTitle })
-  );
+  // System prompt is built server-side from sanitized context (SEC-001).
   const withoutSystem = (messages || []).filter((m) => m.role !== 'system');
-  const payload = capAssistantHistory([system, ...withoutSystem]);
+  const payload = capAssistantHistory(withoutSystem);
+  const learningPrompt =
+    typeof profile?.learningPrompt === 'string' &&
+    profile.learningPrompt &&
+    !profile.learningPrompt.startsWith('Continuous AI Adaptation is off')
+      ? profile.learningPrompt.slice(0, 400)
+      : '';
 
   let res;
   try {
     res = await fetch('/api/assistant/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: payload })
+      body: JSON.stringify({
+        messages: payload,
+        context: {
+          skillLevel: profile?.skillLevel || null,
+          genres: Array.isArray(profile?.genres) ? profile.genres.slice(0, 8) : [],
+          learningPrompt,
+          lessonTitle: lessonTitle || null
+        }
+      })
     });
   } catch {
     const err = new Error('Could not reach the assistant. Is the Riffle server running?');

@@ -40,9 +40,10 @@ This folder is a **read-only audit artifact** (source was not modified). Use it 
 
 Referenced in inventory + findings; not part of active runtime graph:
 
-- `backend/chords.js`, `backend/state.js`, `backend/store.js` — legacy (DEAD-001 / A-001)
-- `eng.traineddata` — likely unused vs CDN Tesseract (DEAD-002)
+- ~~`backend/chords.js`, `backend/state.js`, `backend/store.js`~~ — **removed** in cleanup (DEAD-001 / A-001)
+- ~~`eng.traineddata`~~ — **removed** (DEAD-002); CDN Tesseract remains
 - `riffle-features.xlsx`, `ideas.txt` — planning scratch (inventory)
+- Remediation log: [CLEANUP-PROGRESS.md](./CLEANUP-PROGRESS.md)
 - `.impeccable/**`, `.specify/**`, `.cursor/commands/**`, `specs/**` — process/design (non-runtime)
 - `package.json` `playwright` — unused by unit tests (DEAD-003)
 

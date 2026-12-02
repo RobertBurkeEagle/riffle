@@ -168,7 +168,8 @@ export function createProfileStore(storage = defaultStorage()) {
     getProfile(id) {
       const accounts = loadAccounts();
       const profile = accounts[id] || null;
-      return profile ? normalizeProfile(profile) : null;
+      // Never hand passwordHash to session/UI callers (SEC-002).
+      return profile ? toPublic(normalizeProfile(profile)) : null;
     },
 
     upsertProfile(profile) {
@@ -179,6 +180,8 @@ export function createProfileStore(storage = defaultStorage()) {
       const merged = {
         ...existing,
         ...profile,
+        // Keep stored hash when callers persist a public (hash-stripped) profile.
+        passwordHash: profile.passwordHash ?? existing.passwordHash ?? null,
         preferences: { ...existing.preferences, ...profile.preferences },
         chordBank: profile.chordBank ?? existing.chordBank ?? [],
         library: profile.library ?? existing.library ?? [],
@@ -189,7 +192,7 @@ export function createProfileStore(storage = defaultStorage()) {
       normalizeProfile(merged);
       accounts[merged.id] = merged;
       saveAccounts(accounts);
-      return merged;
+      return toPublic(merged);
     },
 
     deleteProfile(id) {
@@ -221,7 +224,7 @@ export function createProfileStore(storage = defaultStorage()) {
         err.code = 'AUTH_FAILED';
         throw err;
       }
-      return normalizeProfile(match);
+      return toPublic(normalizeProfile(match));
     },
 
     async signup({ displayName, email, password }) {

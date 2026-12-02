@@ -293,13 +293,13 @@ Evidence-cited quality problems. Severity: High / Medium / Low. Effort: S / M / 
 Value-to-risk ordered; batches are independent unless noted.
 
 ### Batch A — Quick security & hygiene (do first)
-1. **SEC-003** — escape dashboard strings  
-2. **SEC-002** — strip passwordHash from `currentUser`  
-3. **SEC-001** / **SEC-004** — localhost bind + server-side system prompt + CORS tighten  
-4. **DUP-001 / DEAD-001 / DUP-002** — remove legacy backend modules  
-5. **DEAD-002** — remove or wire `eng.traineddata`  
-6. **DEAD-005** — fix or remove non-advancing `dayCount` copy  
-7. **PAT-001 / PAT-002** — sync specs to code  
+1. **SEC-003** — escape dashboard strings — **DONE** (2026-12-01; see `CLEANUP-PROGRESS.md`)
+2. **SEC-002** — strip passwordHash from `currentUser` — **DONE**
+3. **SEC-001** / **SEC-004** — localhost bind + server-side system prompt + CORS tighten — **DONE**
+4. **DUP-001 / DEAD-001 / DUP-002** — remove legacy backend modules — **DONE** (files deleted)
+5. **DEAD-002** — remove or wire `eng.traineddata` — **DONE** (deleted)
+6. **DEAD-005** — fix or remove non-advancing `dayCount` copy — **DONE** (`advanceLearningDayIfNeeded`)
+7. **PAT-001 / PAT-002** — sync specs to code — **DONE** 
 
 ### Batch B — Persistence & cost
 7. **PERF-001** — IndexedDB for media (larger design)  
@@ -307,7 +307,7 @@ Value-to-risk ordered; batches are independent unless noted.
 9. **BAD-003** — vendor CDN deps  
 
 ### Batch C — Structural (after A)
-10. **TEST-001** — profile-store tests  
+10. **TEST-001** — profile-store tests — **DONE** (`tests/unit/profile-store.test.js`)
 11. **DUP-003 / PAT-003** — unify HTML escape util  
 12. **PERF-002 / PERF-003** — scoped icons + selective render  
 13. **SPAG-002** — event delegation  

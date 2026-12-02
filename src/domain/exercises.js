@@ -375,6 +375,39 @@ export function buildExerciseSession({
 export const PRACTICE_HISTORY_CAP = 100;
 
 /**
+ * Local calendar day key (YYYY-MM-DD) for dayCount tracking.
+ * @param {Date | string | number} [date]
+ */
+export function localDateKey(date = new Date()) {
+  const d = date instanceof Date ? date : new Date(date);
+  if (Number.isNaN(d.getTime())) return localDateKey(new Date());
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+/**
+ * Advance profile.dayCount on the first practice of a new local calendar day.
+ * First-ever practice day stays at dayCount 1; subsequent days increment.
+ * @param {object} profile
+ * @param {Date | string | number} [at]
+ * @returns {boolean} true when dayCount or lastPracticeLocalDate changed
+ */
+export function advanceLearningDayIfNeeded(profile, at = new Date()) {
+  if (!profile) return false;
+  const today = localDateKey(at);
+  if (profile.lastPracticeLocalDate === today) return false;
+  if (profile.lastPracticeLocalDate) {
+    profile.dayCount = (Number(profile.dayCount) || 1) + 1;
+  } else if (!Number(profile.dayCount)) {
+    profile.dayCount = 1;
+  }
+  profile.lastPracticeLocalDate = today;
+  return true;
+}
+
+/**
  * @param {object[]} history
  * @param {{ type: string, summary: string, meta?: object }} event
  */

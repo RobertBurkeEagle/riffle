@@ -4,6 +4,8 @@ import {
   buildExerciseSession,
   defaultDifficultyForSkill,
   appendPracticeEvent,
+  advanceLearningDayIfNeeded,
+  localDateKey,
   PRACTICE_HISTORY_CAP
 } from '../../src/domain/exercises.js';
 
@@ -32,5 +34,21 @@ describe('exercises', () => {
     }
     assert.equal(history.length, PRACTICE_HISTORY_CAP);
     assert.equal(history[0].summary, '5');
+  });
+
+  it('advances dayCount only on a new local calendar day', () => {
+    const profile = { dayCount: 1, lastPracticeLocalDate: null };
+    const day1 = new Date(2026, 0, 1, 10, 0, 0);
+    assert.equal(advanceLearningDayIfNeeded(profile, day1), true);
+    assert.equal(profile.dayCount, 1);
+    assert.equal(profile.lastPracticeLocalDate, localDateKey(day1));
+
+    assert.equal(advanceLearningDayIfNeeded(profile, new Date(2026, 0, 1, 22, 0, 0)), false);
+    assert.equal(profile.dayCount, 1);
+
+    const day2 = new Date(2026, 0, 2, 9, 0, 0);
+    assert.equal(advanceLearningDayIfNeeded(profile, day2), true);
+    assert.equal(profile.dayCount, 2);
+    assert.equal(profile.lastPracticeLocalDate, localDateKey(day2));
   });
 });

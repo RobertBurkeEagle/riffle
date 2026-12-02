@@ -2,10 +2,13 @@ import http from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { resolve, dirname, extname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildAssistantSystemPrompt } from '../src/domain/assistant.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
-const PORT = Number(process.env.PORT) || 5173;
+const RATE_WINDOW_MS = 60_000;
+const MAX_MESSAGE_CHARS = 8_000;
+const MAX_MESSAGES = 24;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -47,15 +50,34 @@ function loadEnvFile() {
 
 loadEnvFile();
 
+const PORT = Number(process.env.PORT) || 5173;
+// Prefer loopback so the xAI key is not reachable from the LAN by default (SEC-001).
+const BIND_HOST = process.env.HOST || '127.0.0.1';
+const RIFFLE_API_SECRET = process.env.RIFFLE_API_SECRET || '';
+const CHAT_RATE_LIMIT = Number(process.env.RIFFLE_CHAT_RATE_LIMIT) || 30;
+const EXTRACT_RATE_LIMIT = Number(process.env.RIFFLE_EXTRACT_RATE_LIMIT) || 10;
 const XAI_API_KEY = process.env.XAI_API_KEY || '';
 const XAI_BASE_URL = (process.env.XAI_BASE_URL || 'https://api.x.ai/v1').replace(/\/$/, '');
 const XAI_MODEL = process.env.XAI_MODEL || 'grok-4.3';
 
-function sendJson(res, status, body) {
+const ALLOWED_SKILLS = new Set(['beginner', 'intermediate', 'advanced']);
+const ALLOWED_GENRES = new Set([
+  'acoustic-folk',
+  'rock-alt',
+  'jazz-blues',
+  'metal',
+  'classical'
+]);
+
+/** @type {Map<string, { count: number, reset: number }>} */
+const rateBuckets = new Map();
+
+function sendJson(res, status, body, extraHeaders = {}) {
   const payload = JSON.stringify(body);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': Buffer.byteLength(payload)
+    'Content-Length': Buffer.byteLength(payload),
+    ...extraHeaders
   });
   res.end(payload);
 }
@@ -66,6 +88,57 @@ async function readJsonBody(req) {
   const raw = Buffer.concat(chunks).toString('utf8');
   if (!raw) return {};
   return JSON.parse(raw);
+}
+
+function clientIp(req) {
+  return req.socket?.remoteAddress || 'unknown';
+}
+
+function rateLimit(key, limit) {
+  const now = Date.now();
+  let bucket = rateBuckets.get(key);
+  if (!bucket || now > bucket.reset) {
+    bucket = { count: 0, reset: now + RATE_WINDOW_MS };
+    rateBuckets.set(key, bucket);
+  }
+  bucket.count += 1;
+  return bucket.count <= limit;
+}
+
+function isAllowedOrigin(origin) {
+  if (!origin) return true; // same-origin / non-browser
+  try {
+    const url = new URL(origin);
+    const host = url.hostname;
+    if (host !== 'localhost' && host !== '127.0.0.1' && host !== '::1') return false;
+    // Allow any local port (dev tools / alternate PORT).
+    return url.protocol === 'http:' || url.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function corsHeaders(req) {
+  const origin = req.headers.origin;
+  const headers = {
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, X-Riffle-Secret',
+    Vary: 'Origin'
+  };
+  if (origin && isAllowedOrigin(origin)) {
+    headers['Access-Control-Allow-Origin'] = origin;
+  } else if (!origin) {
+    headers['Access-Control-Allow-Origin'] = `http://127.0.0.1:${PORT}`;
+  }
+  return headers;
+}
+
+function checkApiAccess(req, res) {
+  if (!RIFFLE_API_SECRET) return true;
+  const provided = req.headers['x-riffle-secret'];
+  if (provided === RIFFLE_API_SECRET) return true;
+  sendJson(res, 401, { error: 'Unauthorized.', code: 'UNAUTHORIZED' }, corsHeaders(req));
+  return false;
 }
 
 function safeStaticPath(urlPath) {
@@ -130,14 +203,6 @@ EXCLUDE:
 
 Return unique chord symbols in first-seen order as a pure JSON array of strings. No markdown, no commentary.`;
 
-function corsHeaders() {
-  return {
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type'
-  };
-}
-
 function parseChordJsonArray(reply) {
   const match = String(reply || '').match(/\[[\s\S]*\]/);
   if (!match) return [];
@@ -151,6 +216,53 @@ function parseChordJsonArray(reply) {
   } catch {
     return [];
   }
+}
+
+/**
+ * Strip client system roles; only user/assistant turns are forwarded.
+ * @param {unknown} messages
+ */
+function sanitizeChatMessages(messages) {
+  if (!Array.isArray(messages)) return [];
+  return messages
+    .filter(
+      (m) =>
+        m &&
+        (m.role === 'user' || m.role === 'assistant') &&
+        typeof m.content === 'string' &&
+        m.content.trim()
+    )
+    .slice(-MAX_MESSAGES)
+    .map((m) => ({
+      role: m.role,
+      content: String(m.content).trim().slice(0, MAX_MESSAGE_CHARS)
+    }));
+}
+
+/**
+ * Build a server-owned system prompt from a bounded context object (never trust client system text).
+ * @param {unknown} context
+ */
+function sanitizeAssistantContext(context) {
+  const ctx = context && typeof context === 'object' ? context : {};
+  const skillLevel =
+    typeof ctx.skillLevel === 'string' && ALLOWED_SKILLS.has(ctx.skillLevel)
+      ? ctx.skillLevel
+      : null;
+  const genres = Array.isArray(ctx.genres)
+    ? ctx.genres
+        .map((g) => String(g || ''))
+        .filter((g) => ALLOWED_GENRES.has(g))
+        .slice(0, 8)
+    : [];
+  const learningPrompt =
+    typeof ctx.learningPrompt === 'string' ? ctx.learningPrompt.slice(0, 400) : '';
+  const lessonTitle =
+    typeof ctx.lessonTitle === 'string' ? ctx.lessonTitle.trim().slice(0, 120) : null;
+  return {
+    profile: { skillLevel, genres, learningPrompt },
+    lessonTitle
+  };
 }
 
 async function xaiChatCompletion(payload) {
@@ -174,11 +286,19 @@ async function xaiChatCompletion(payload) {
 }
 
 async function handleAssistantChat(req, res) {
+  const headers = corsHeaders(req);
+  if (!checkApiAccess(req, res)) return;
+
+  if (!rateLimit(`chat:${clientIp(req)}`, CHAT_RATE_LIMIT)) {
+    sendJson(res, 429, { error: 'Too many assistant requests. Try again shortly.', code: 'RATE_LIMIT' }, headers);
+    return;
+  }
+
   if (!XAI_API_KEY) {
     sendJson(res, 503, {
       error: 'Assistant unavailable — API key not configured.',
       code: 'NO_API_KEY'
-    });
+    }, headers);
     return;
   }
 
@@ -186,34 +306,41 @@ async function handleAssistantChat(req, res) {
   try {
     body = await readJsonBody(req);
   } catch {
-    sendJson(res, 400, { error: 'Invalid JSON body.', code: 'BAD_JSON' });
+    sendJson(res, 400, { error: 'Invalid JSON body.', code: 'BAD_JSON' }, headers);
     return;
   }
 
-  const messages = Array.isArray(body.messages) ? body.messages : null;
-  if (!messages?.length) {
-    sendJson(res, 400, { error: 'messages array is required.', code: 'BAD_MESSAGES' });
+  const turns = sanitizeChatMessages(body.messages);
+  if (!turns.length) {
+    sendJson(res, 400, { error: 'messages array is required.', code: 'BAD_MESSAGES' }, headers);
     return;
   }
 
-  const model = typeof body.model === 'string' && body.model ? body.model : XAI_MODEL;
+  const { profile, lessonTitle } = sanitizeAssistantContext(body.context);
+  const system = {
+    role: 'system',
+    content: buildAssistantSystemPrompt(profile, { lessonTitle })
+  };
+
+  // Model is server-controlled — do not accept client model overrides (cost/abuse).
+  const model = XAI_MODEL;
 
   let upstreamRes;
   let data;
   try {
     ({ upstreamRes, data } = await xaiChatCompletion({
       model,
-      messages,
+      messages: [system, ...turns],
       temperature: 0.7,
       // grok-4.3: keep Q&A snappy; ignored/redirected safely on older aliases
       reasoning_effort: 'none'
     }));
   } catch (err) {
+    console.error('[assistant/chat] upstream network', err?.message || err);
     sendJson(res, 502, {
       error: 'Could not reach the assistant service.',
-      code: 'UPSTREAM_NETWORK',
-      detail: err?.message || String(err)
-    });
+      code: 'UPSTREAM_NETWORK'
+    }, headers);
     return;
   }
 
@@ -222,10 +349,14 @@ async function handleAssistantChat(req, res) {
       data?.error?.message ||
       data?.error ||
       `Assistant request failed (${upstreamRes.status}).`;
+    console.error('[assistant/chat] upstream error', upstreamRes.status, msg);
     sendJson(res, upstreamRes.status === 401 ? 401 : 502, {
-      error: typeof msg === 'string' ? msg : 'Assistant request failed.',
+      error:
+        upstreamRes.status === 401
+          ? 'Assistant API key rejected.'
+          : 'Assistant request failed.',
       code: upstreamRes.status === 401 ? 'UNAUTHORIZED' : 'UPSTREAM_ERROR'
-    });
+    }, headers);
     return;
   }
 
@@ -234,19 +365,27 @@ async function handleAssistantChat(req, res) {
     sendJson(res, 502, {
       error: 'Assistant returned an empty reply.',
       code: 'EMPTY_REPLY'
-    });
+    }, headers);
     return;
   }
 
-  sendJson(res, 200, { reply });
+  sendJson(res, 200, { reply }, headers);
 }
 
 async function handleExtractChords(req, res) {
+  const headers = corsHeaders(req);
+  if (!checkApiAccess(req, res)) return;
+
+  if (!rateLimit(`extract:${clientIp(req)}`, EXTRACT_RATE_LIMIT)) {
+    sendJson(res, 429, { error: 'Too many vision requests. Try again shortly.', code: 'RATE_LIMIT' }, headers);
+    return;
+  }
+
   if (!XAI_API_KEY) {
     sendJson(res, 503, {
       error: 'Chord vision unavailable — API key not configured.',
       code: 'NO_API_KEY'
-    });
+    }, headers);
     return;
   }
 
@@ -254,7 +393,7 @@ async function handleExtractChords(req, res) {
   try {
     body = await readJsonBody(req);
   } catch {
-    sendJson(res, 400, { error: 'Invalid JSON body.', code: 'BAD_JSON' });
+    sendJson(res, 400, { error: 'Invalid JSON body.', code: 'BAD_JSON' }, headers);
     return;
   }
 
@@ -270,16 +409,16 @@ async function handleExtractChords(req, res) {
     sendJson(res, 400, {
       error: 'imageDataUrl or imageDataUrls (png/jpeg/webp data URLs) required.',
       code: 'BAD_IMAGE'
-    });
+    }, headers);
     return;
   }
   // Keep payload bounded (~4MB base64 ≈ 3MB binary per image).
   if (images.some((url) => url.length > 5_500_000)) {
-    sendJson(res, 413, { error: 'Image too large for chord vision.', code: 'IMAGE_TOO_LARGE' });
+    sendJson(res, 413, { error: 'Image too large for chord vision.', code: 'IMAGE_TOO_LARGE' }, headers);
     return;
   }
 
-  const model = typeof body.model === 'string' && body.model ? body.model : XAI_MODEL;
+  const model = XAI_MODEL;
   const prompt =
     images.length > 1
       ? `${CHORD_EXTRACT_PROMPT}\n\nYou are given ${images.length} images of the same sheet (full page and close-up crops). Merge all printed chord labels across them.`
@@ -303,11 +442,11 @@ async function handleExtractChords(req, res) {
       ]
     }));
   } catch (err) {
+    console.error('[extract-chords] upstream network', err?.message || err);
     sendJson(res, 502, {
       error: 'Could not reach the chord vision service.',
-      code: 'UPSTREAM_NETWORK',
-      detail: err?.message || String(err)
-    });
+      code: 'UPSTREAM_NETWORK'
+    }, headers);
     return;
   }
 
@@ -316,10 +455,14 @@ async function handleExtractChords(req, res) {
       data?.error?.message ||
       data?.error ||
       `Chord vision failed (${upstreamRes.status}).`;
+    console.error('[extract-chords] upstream error', upstreamRes.status, msg);
     sendJson(res, upstreamRes.status === 401 ? 401 : 502, {
-      error: typeof msg === 'string' ? msg : 'Chord vision failed.',
+      error:
+        upstreamRes.status === 401
+          ? 'Chord vision API key rejected.'
+          : 'Chord vision failed.',
       code: upstreamRes.status === 401 ? 'UNAUTHORIZED' : 'UPSTREAM_ERROR'
-    });
+    }, headers);
     return;
   }
 
@@ -328,14 +471,14 @@ async function handleExtractChords(req, res) {
     sendJson(res, 502, {
       error: 'Chord vision returned an empty reply.',
       code: 'EMPTY_REPLY'
-    });
+    }, headers);
     return;
   }
 
   sendJson(res, 200, {
     chords: parseChordJsonArray(reply),
     raw: reply
-  });
+  }, headers);
 }
 
 const server = http.createServer(async (req, res) => {
@@ -346,33 +489,46 @@ const server = http.createServer(async (req, res) => {
     method === 'OPTIONS' &&
     (path === '/api/assistant/chat' || path === '/api/assistant/extract-chords')
   ) {
-    res.writeHead(204, corsHeaders());
+    if (req.headers.origin && !isAllowedOrigin(req.headers.origin)) {
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Origin not allowed');
+      return;
+    }
+    res.writeHead(204, corsHeaders(req));
     res.end();
     return;
   }
 
   if (method === 'POST' && path === '/api/assistant/chat') {
+    if (req.headers.origin && !isAllowedOrigin(req.headers.origin)) {
+      sendJson(res, 403, { error: 'Origin not allowed.', code: 'CORS' });
+      return;
+    }
     try {
       await handleAssistantChat(req, res);
     } catch (err) {
+      console.error('[assistant/chat] unexpected', err?.message || err);
       sendJson(res, 500, {
         error: 'Unexpected assistant error.',
-        code: 'SERVER_ERROR',
-        detail: err?.message || String(err)
-      });
+        code: 'SERVER_ERROR'
+      }, corsHeaders(req));
     }
     return;
   }
 
   if (method === 'POST' && path === '/api/assistant/extract-chords') {
+    if (req.headers.origin && !isAllowedOrigin(req.headers.origin)) {
+      sendJson(res, 403, { error: 'Origin not allowed.', code: 'CORS' });
+      return;
+    }
     try {
       await handleExtractChords(req, res);
     } catch (err) {
+      console.error('[extract-chords] unexpected', err?.message || err);
       sendJson(res, 500, {
         error: 'Unexpected chord vision error.',
-        code: 'SERVER_ERROR',
-        detail: err?.message || String(err)
-      });
+        code: 'SERVER_ERROR'
+      }, corsHeaders(req));
     }
     return;
   }
@@ -386,8 +542,10 @@ const server = http.createServer(async (req, res) => {
   res.end('Method not allowed');
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, BIND_HOST, () => {
   const keyStatus = XAI_API_KEY ? 'configured' : 'missing (set XAI_API_KEY in .env)';
-  console.log(`Riffle listening on http://localhost:${PORT}/riffle_web_app.html`);
+  const bindLabel = BIND_HOST === '0.0.0.0' ? 'all interfaces' : BIND_HOST;
+  console.log(`Riffle listening on http://${BIND_HOST === '0.0.0.0' ? 'localhost' : BIND_HOST}:${PORT}/riffle_web_app.html (${bindLabel})`);
   console.log(`Assistant API key: ${keyStatus}; model: ${XAI_MODEL}`);
+  if (RIFFLE_API_SECRET) console.log('API secret header required: X-Riffle-Secret');
 });

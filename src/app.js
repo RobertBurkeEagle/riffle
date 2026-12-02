@@ -22,7 +22,8 @@ import {
 import { buildCorridorMap } from './domain/corridor-map.js';
 import {
   buildExerciseSession,
-  appendPracticeEvent
+  appendPracticeEvent,
+  advanceLearningDayIfNeeded
 } from './domain/exercises.js';
 import {
   createPracticeClock,
@@ -1355,6 +1356,7 @@ function completeCurrentLesson() {
   const phaseId = activeLesson.phaseId;
   const lessonId = activeLesson.lessonId;
   lesson.status = 'completed';
+  advanceLearningDayIfNeeded(currentUser);
   currentUser.practiceHistory = appendPracticeEvent(currentUser.practiceHistory, {
     type: 'lesson',
     summary: lesson.title,
@@ -1965,6 +1967,7 @@ function completePracticeSession() {
   if (!practiceSession) refreshPracticeSession();
   if (!practiceSession) return;
   stopPracticeRun();
+  advanceLearningDayIfNeeded(currentUser);
   currentUser.practiceHistory = appendPracticeEvent(currentUser.practiceHistory, {
     type: practiceSession.mode === 'strum' ? 'strumming' : 'chord-transition',
     summary: practiceSession.summary,
@@ -2019,6 +2022,7 @@ function openPractice(
 function logCurrentPractice() {
   if (!currentUser || !practiceSession) refreshPracticeSession();
   if (!practiceSession) return;
+  advanceLearningDayIfNeeded(currentUser);
   currentUser.practiceHistory = appendPracticeEvent(currentUser.practiceHistory, {
     type: practiceSession.mode === 'strum' ? 'strumming' : 'chord-transition',
     summary: practiceSession.summary,
@@ -2546,7 +2550,7 @@ function renderDashboard() {
         (item) => `
       <li class="flex items-center text-sm">
         <i data-lucide="file-text" class="w-4 h-4 text-app-muted mr-3"></i>
-        <span class="truncate flex-1">${item.name || item.title || item}</span>
+        <span class="truncate flex-1">${escapeHtmlText(item.name || item.title || item)}</span>
       </li>
     `
       )
@@ -2571,8 +2575,8 @@ function renderDashboard() {
           <li class="flex items-start text-sm gap-3">
             <i data-lucide="activity" class="w-4 h-4 text-app-muted mt-0.5"></i>
             <div>
-              <p class="font-medium">${e.summary || e.label}</p>
-              <p class="text-xs text-app-muted">${e.type} · ${when}</p>
+              <p class="font-medium">${escapeHtmlText(e.summary || e.label || '')}</p>
+              <p class="text-xs text-app-muted">${escapeHtmlText(e.type || '')} · ${escapeHtmlText(when)}</p>
             </div>
           </li>
         `;

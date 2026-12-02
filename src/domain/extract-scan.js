@@ -1,6 +1,6 @@
 /**
  * Image/PDF → text via vision / Tesseract / pdf.js, then chord extraction.
- * Ported from backend/chords.js for the main app module graph.
+ * Scan/OCR extract helpers for the main app module graph (replaces removed legacy backend/chords.js).
  */
 
 import {
