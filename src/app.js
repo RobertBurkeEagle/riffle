@@ -377,6 +377,7 @@ async function enterApp(profile) {
   ensureProfileShape();
   store.setSession(profile.id);
   closeDialog('auth-gate');
+  syncShellRailVisibility(false);
   practiceTranspose = 0;
   // Migrate any still-embedded library media out of localStorage.
   if ((currentUser.library || []).some(libraryItemHasEmbeddedMedia)) {
@@ -401,6 +402,7 @@ function signOut() {
   assistantMessages = [];
   assistantPanelOpen = false;
   syncAssistantVisibility();
+  syncShellRailVisibility(false);
   closeDialog('skill-check-modal');
   closeDialog('roadmap-intake-modal');
   document.getElementById('auth-form').reset();
@@ -1693,6 +1695,20 @@ function toggleShellRail() {
     btn.setAttribute('aria-label', railCollapsed ? 'Expand navigation' : 'Collapse navigation');
   }
   refreshIcons();
+}
+
+/** Hide the nav rail until a session exists, and while a lesson is in focus mode. */
+function syncShellRailVisibility(lessonFocus) {
+  const shellRail = document.getElementById('shell-rail');
+  if (!shellRail) return;
+  const inLessonFocus =
+    typeof lessonFocus === 'boolean'
+      ? lessonFocus
+      : document.getElementById('app-shell')?.classList.contains('lesson-focus-mode');
+  const hide = !currentUser || !!inLessonFocus;
+  shellRail.classList.toggle('hidden', hide);
+  if (hide) shellRail.setAttribute('hidden', '');
+  else shellRail.removeAttribute('hidden');
 }
 
 function syncPracticeFullscreenUi() {
@@ -4675,12 +4691,11 @@ function switchView(viewId) {
   if (targetView) targetView.classList.remove('hidden');
 
   const shell = document.getElementById('app-shell');
-  const shellRail = document.getElementById('shell-rail');
   const main = document.querySelector('#app-shell > main');
   const lessonFocus = viewId === 'lesson';
   const practiceFocus = viewId === 'practice';
   shell?.classList.toggle('lesson-focus-mode', lessonFocus);
-  if (shellRail) shellRail.classList.toggle('hidden', lessonFocus);
+  syncShellRailVisibility(lessonFocus);
   if (main) {
     main.classList.toggle('p-8', viewId !== 'dashboard' && !lessonFocus && !practiceFocus);
     main.classList.toggle('lesson-focus-main', lessonFocus);
@@ -4794,6 +4809,7 @@ async function boot() {
       await enterApp(profile);
     } else {
       setAuthTab('signin');
+      syncShellRailVisibility(false);
       openDialog('auth-gate', { initialFocus: '#auth-email' });
     }
   } catch (err) {
@@ -4801,6 +4817,7 @@ async function boot() {
       alert('Local profile data looks corrupt. Clear site data for this page or continue as a new guest.');
     }
     setAuthTab('signin');
+    syncShellRailVisibility(false);
     openDialog('auth-gate', { initialFocus: '#auth-email' });
   }
 }

@@ -36,16 +36,41 @@
 
 * { box-sizing: border-box; }
 html, body { height: 100%; }
+html { background-color: #f3f0ea; }
 body.corridor-shell {
   margin: 0;
-  background:
-    radial-gradient(1200px 600px at 10% -10%, rgba(212, 137, 74, 0.12), transparent 55%),
-    radial-gradient(900px 500px at 90% 0%, rgba(63, 111, 102, 0.1), transparent 50%),
-    var(--ground);
+  background-color: transparent;
+  background-image: none;
   color: var(--ink);
   font-family: "Sofia Sans Condensed", "Segoe UI", sans-serif;
   font-weight: 500;
   overflow: hidden;
+  overflow-x: hidden;
+}
+
+/* Full-viewport blurred photo behind the dashboard shell */
+.shell-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  overflow: hidden;
+}
+.shell-backdrop__image {
+  position: absolute;
+  inset: 0;
+  background-image: url("/images/dashboard-bg.jpg");
+  background-size: cover;
+  background-position: 62% center;
+  background-repeat: no-repeat;
+  filter: blur(16px);
+  transform: scale(1.06);
+  transform-origin: center;
+}
+.shell-backdrop__tint {
+  position: absolute;
+  inset: 0;
+  background: rgba(243, 240, 234, 0.45);
 }
 ::selection { background: var(--route); color: var(--porcelain); }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -142,6 +167,8 @@ body.corridor-shell {
   height: 100vh;
   width: 100%;
   min-height: 100dvh;
+  overflow-x: hidden;
+  z-index: 0;
 }
 #app-shell.corridor-fluid > aside.shell-rail {
   position: fixed;
@@ -150,7 +177,7 @@ body.corridor-shell {
   bottom: 0;
   z-index: 60;
   width: clamp(12rem, 18vw, 16rem);
-  background: color-mix(in srgb, var(--rail) 94%, var(--porcelain));
+  background: var(--rail);
   border-right: 1px solid var(--border);
   box-shadow: 8px 0 24px rgba(42, 34, 28, 0.12);
   display: flex;
@@ -360,9 +387,9 @@ body.corridor-shell {
 #dashboard .overview-map-shell {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(12rem, 16rem);
-  grid-template-rows: auto 1fr;
+  grid-template-rows: 1fr;
   gap: 0.75rem 1rem;
-  background: color-mix(in srgb, var(--porcelain) 70%, #d9cfc0);
+  background: var(--porcelain);
   border: 1px solid var(--border);
   border-radius: 14px;
   box-shadow: var(--shadow-map);
@@ -372,10 +399,15 @@ body.corridor-shell {
   isolation: isolate;
 }
 #dashboard .map-legend {
-  grid-column: 1 / -1;
+  position: absolute;
+  top: 0.65rem;
+  left: 0.65rem;
+  right: 4.5rem;
+  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   gap: 0.45rem 0.85rem;
+  pointer-events: none;
 }
 #dashboard .map-legend .legend-item {
   display: inline-flex;
@@ -398,21 +430,25 @@ body.corridor-shell {
   min-width: 0;
   min-height: 22rem;
   border-radius: 10px;
-  background:
-    linear-gradient(180deg, rgba(243, 238, 230, 0.35), rgba(228, 221, 210, 0.55)),
-    repeating-linear-gradient(
-      -12deg,
-      transparent,
-      transparent 18px,
-      rgba(42, 34, 28, 0.02) 18px,
-      rgba(42, 34, 28, 0.02) 19px
-    );
+  background-color: #f3f0ea;
   overflow: hidden;
+}
+#dashboard .corridor-map-stage .map-bg-texture,
+.roadmap-map-stage .map-bg-texture {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: url("../assets/roadmap%20background.jpg");
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  opacity: 0.5;
 }
 #dashboard .map-viewport,
 .roadmap-map-stage .map-viewport {
   position: relative;
-  z-index: 0;
+  z-index: 1;
   width: 100%;
   height: 100%;
   min-height: 22rem;
@@ -774,7 +810,7 @@ body.corridor-shell {
   }
   #dashboard .overview-map-shell {
     grid-template-columns: 1fr;
-    grid-template-rows: auto minmax(16rem, 1fr) auto;
+    grid-template-rows: minmax(16rem, 1fr) auto;
   }
   #dashboard .map-callout { order: 3; }
 }

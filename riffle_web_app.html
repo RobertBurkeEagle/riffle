@@ -37,7 +37,7 @@
         }
     </script>
     <script src="vendor/lucide.min.js"></script>
-    <link rel="stylesheet" href="css/corridor.css?v=practice-beat-dots1">
+    <link rel="stylesheet" href="css/corridor.css?v=dashboard-bg3">
     <style>
         input[type=number]::-webkit-inner-spin-button,
         input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
@@ -82,7 +82,11 @@
         [hidden] { display: none !important; }
     </style>
 </head>
-<body class="corridor-shell bg-app-bg text-app-text font-sans h-screen flex overflow-hidden">
+<body class="corridor-shell text-app-text font-sans h-screen flex overflow-hidden">
+    <div class="shell-backdrop" aria-hidden="true">
+        <div class="shell-backdrop__image"></div>
+        <div class="shell-backdrop__tint"></div>
+    </div>
     <a href="#app-shell" class="skip-link">Skip to app</a>
 
     <!-- Auth Gate -->
@@ -198,7 +202,7 @@
 
     <!-- App Shell -->
     <div id="app-shell" class="corridor-fluid">
-    <aside id="shell-rail" class="shell-rail is-collapsed">
+    <aside id="shell-rail" class="shell-rail is-collapsed hidden" hidden>
         <div class="shell-rail-brand h-16 flex items-center px-3 border-b border-app-border gap-2">
             <button type="button" id="shell-rail-toggle" data-action="toggleShellRail" class="shell-rail-toggle" aria-label="Expand navigation" aria-expanded="false" title="Toggle navigation">
                 <i data-lucide="panel-left" class="w-5 h-5" aria-hidden="true"></i>
@@ -279,8 +283,9 @@
             </header>
 
             <div class="overview-map-shell">
-                <div class="map-legend" id="corridor-legend" aria-label="Course lines"></div>
                 <div class="corridor-map-stage" id="corridor-map-stage">
+                    <div class="map-bg-texture pointer-events-none z-0 opacity-50" aria-hidden="true"></div>
+                    <div class="map-legend" id="corridor-legend" aria-label="Course lines"></div>
                     <div class="map-viewport" id="map-viewport">
                         <div class="map-canvas" id="map-canvas">
                             <svg id="corridor-map-svg" class="corridor-map-svg" viewBox="0 0 1100 900" role="img" aria-labelledby="corridor-map-title corridor-map-desc"></svg>
@@ -469,6 +474,7 @@
 
             <div class="roadmap-hub-shell mb-6">
                 <div class="corridor-map-stage roadmap-map-stage" id="roadmap-map-stage">
+                    <div class="map-bg-texture pointer-events-none z-0 opacity-50" aria-hidden="true"></div>
                     <div class="map-viewport" id="roadmap-map-viewport">
                         <div class="map-canvas" id="roadmap-map-canvas">
                             <svg id="roadmap-map-svg" class="corridor-map-svg" viewBox="0 0 1100 900" role="img" aria-label="Roadmap hub map"></svg>
