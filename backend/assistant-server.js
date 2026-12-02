@@ -1,11 +1,20 @@
 import http from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { resolve, dirname, extname, normalize } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildAssistantSystemPrompt } from '../src/domain/assistant.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const ROOT = resolve(__dirname, '..');
+
+function resolveAppRoot() {
+  const fromFile = resolve(__dirname, '..');
+  if (existsSync(resolve(fromFile, 'riffle_web_app.html'))) return fromFile;
+  // Bundled hosts (Vercel) keep static files at the project cwd, not next to this module.
+  if (existsSync(resolve(process.cwd(), 'riffle_web_app.html'))) return process.cwd();
+  return fromFile;
+}
+
+const ROOT = resolveAppRoot();
 const RATE_WINDOW_MS = 60_000;
 const MAX_MESSAGE_CHARS = 8_000;
 const MAX_MESSAGES = 24;
@@ -93,6 +102,9 @@ async function readJsonBody(req) {
 }
 
 function clientIp(req) {
+  const forwarded = req.headers['x-forwarded-for'];
+  const raw = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+  if (typeof raw === 'string' && raw.trim()) return raw.split(',')[0].trim();
   return req.socket?.remoteAddress || 'unknown';
 }
 
@@ -107,14 +119,22 @@ function rateLimit(key, limit) {
   return bucket.count <= limit;
 }
 
-function isAllowedOrigin(origin) {
+function requestHostname(req) {
+  const header = req?.headers?.['x-forwarded-host'] || req?.headers?.host || '';
+  const raw = Array.isArray(header) ? header[0] : header;
+  return String(raw).split(',')[0].trim().replace(/:\d+$/, '').toLowerCase();
+}
+
+function isAllowedOrigin(origin, req) {
   if (!origin) return true; // same-origin / non-browser
   try {
     const url = new URL(origin);
-    const host = url.hostname;
-    if (host !== 'localhost' && host !== '127.0.0.1' && host !== '::1') return false;
-    // Allow any local port (dev tools / alternate PORT).
-    return url.protocol === 'http:' || url.protocol === 'https:';
+    const host = url.hostname.toLowerCase();
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
+    if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return true;
+    // Deployed preview: the page and the API share a host (e.g. *.vercel.app).
+    const expected = requestHostname(req);
+    return Boolean(expected) && host === expected;
   } catch {
     return false;
   }
@@ -127,7 +147,7 @@ function corsHeaders(req) {
     'Access-Control-Allow-Headers': 'Content-Type, X-Riffle-Secret',
     Vary: 'Origin'
   };
-  if (origin && isAllowedOrigin(origin)) {
+  if (origin && isAllowedOrigin(origin, req)) {
     headers['Access-Control-Allow-Origin'] = origin;
   } else if (!origin) {
     headers['Access-Control-Allow-Origin'] = `http://127.0.0.1:${PORT}`;
@@ -143,6 +163,13 @@ function checkApiAccess(req, res) {
   return false;
 }
 
+function isSensitiveRelative(rel) {
+  const parts = String(rel || '').split(/[/\\]/).filter(Boolean);
+  if (parts.some((part) => part.startsWith('.'))) return true;
+  const top = (parts[0] || '').toLowerCase();
+  return ['node_modules', 'backend', 'tests', 'docs', 'scripts', 'specs'].includes(top);
+}
+
 function safeStaticPath(urlPath) {
   const decoded = decodeURIComponent((urlPath || '/').split('?')[0]);
   let raw = decoded === '/' ? 'riffle_web_app.html' : decoded;
@@ -152,6 +179,7 @@ function safeStaticPath(urlPath) {
   }
   if (raw.includes('\0')) return null;
   const normalized = normalize(raw).replace(/^(\.\.[/\\])+/, '').replace(/^[/\\]+/, '');
+  if (isSensitiveRelative(normalized)) return null;
   const full = resolve(ROOT, normalized);
   const rootPrefix = ROOT.endsWith('\\') || ROOT.endsWith('/') ? ROOT : ROOT + '\\';
   // Windows-safe containment check (case-insensitive)
@@ -483,7 +511,7 @@ async function handleExtractChords(req, res) {
   }, headers);
 }
 
-const server = http.createServer(async (req, res) => {
+export async function handleRequest(req, res) {
   const method = req.method || 'GET';
   const path = (req.url || '/').split('?')[0];
 
@@ -491,7 +519,7 @@ const server = http.createServer(async (req, res) => {
     method === 'OPTIONS' &&
     (path === '/api/assistant/chat' || path === '/api/assistant/extract-chords')
   ) {
-    if (req.headers.origin && !isAllowedOrigin(req.headers.origin)) {
+    if (req.headers.origin && !isAllowedOrigin(req.headers.origin, req)) {
       res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Origin not allowed');
       return;
@@ -502,7 +530,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (method === 'POST' && path === '/api/assistant/chat') {
-    if (req.headers.origin && !isAllowedOrigin(req.headers.origin)) {
+    if (req.headers.origin && !isAllowedOrigin(req.headers.origin, req)) {
       sendJson(res, 403, { error: 'Origin not allowed.', code: 'CORS' });
       return;
     }
@@ -519,7 +547,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (method === 'POST' && path === '/api/assistant/extract-chords') {
-    if (req.headers.origin && !isAllowedOrigin(req.headers.origin)) {
+    if (req.headers.origin && !isAllowedOrigin(req.headers.origin, req)) {
       sendJson(res, 403, { error: 'Origin not allowed.', code: 'CORS' });
       return;
     }
@@ -542,12 +570,19 @@ const server = http.createServer(async (req, res) => {
 
   res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
   res.end('Method not allowed');
-});
+}
 
-server.listen(PORT, BIND_HOST, () => {
-  const keyStatus = XAI_API_KEY ? 'configured' : 'missing (set XAI_API_KEY in .env)';
-  const bindLabel = BIND_HOST === '0.0.0.0' ? 'all interfaces' : BIND_HOST;
-  console.log(`Riffle listening on http://${BIND_HOST === '0.0.0.0' ? 'localhost' : BIND_HOST}:${PORT}/riffle_web_app.html (${bindLabel})`);
-  console.log(`Assistant API key: ${keyStatus}; model: ${XAI_MODEL}`);
-  if (RIFFLE_API_SECRET) console.log('API secret header required: X-Riffle-Secret');
-});
+const server = http.createServer(handleRequest);
+
+const entryArg = process.argv[1];
+const isDirectRun = Boolean(entryArg && import.meta.url === pathToFileURL(entryArg).href);
+
+if (isDirectRun) {
+  server.listen(PORT, BIND_HOST, () => {
+    const keyStatus = XAI_API_KEY ? 'configured' : 'missing (set XAI_API_KEY in .env)';
+    const bindLabel = BIND_HOST === '0.0.0.0' ? 'all interfaces' : BIND_HOST;
+    console.log(`Riffle listening on http://${BIND_HOST === '0.0.0.0' ? 'localhost' : BIND_HOST}:${PORT}/riffle_web_app.html (${bindLabel})`);
+    console.log(`Assistant API key: ${keyStatus}; model: ${XAI_MODEL}`);
+    if (RIFFLE_API_SECRET) console.log('API secret header required: X-Riffle-Secret');
+  });
+}

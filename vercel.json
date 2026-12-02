@@ -1,0 +1,7 @@
+{
+  "functions": {
+    "server.js": {
+      "includeFiles": "{riffle_web_app.html,css/**,src/**,assets/**,images/**,fonts/**,vendor/**}"
+    }
+  }
+}

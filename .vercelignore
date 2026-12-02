@@ -1,0 +1,12 @@
+.git
+.impeccable
+.cursor
+.specify
+node_modules
+.env
+.env.*
+!.env.example
+tests
+docs
+scripts
+*.xlsx
