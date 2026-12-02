@@ -1,5 +1,10 @@
 import { createProfileStore } from './storage/profile-store.js';
 import {
+  getMediaStore,
+  stripLibraryMedia,
+  libraryItemHasEmbeddedMedia
+} from './storage/media-store.js';
+import {
   SKILL_QUESTIONS,
   FOCUS_OPTIONS,
   skillLevelFromScore,
@@ -108,6 +113,9 @@ import {
 import { createSheetPageEditor } from './ui/sheet-page-editor.js';
 
 const store = createProfileStore();
+const mediaStore = getMediaStore();
+/** Serialize profile+media persists so IndexedDB stays ahead of stripped localStorage writes. */
+let persistQueue = Promise.resolve();
 
 const WIZARD_INTAKE_STEPS = ['genres', 'songs', 'focus'];
 
@@ -212,7 +220,33 @@ let mapViews = {
 function persistCurrentUser() {
   if (!currentUser) return;
   migrateRoadmapsOnProfile(currentUser);
-  currentUser = store.upsertProfile(currentUser);
+  const profileId = currentUser.id;
+  const librarySnapshot = Array.isArray(currentUser.library) ? currentUser.library.slice() : [];
+  persistQueue = persistQueue
+    .then(async () => {
+      // Write media first, then strip bulky data URLs from localStorage (PERF-001).
+      await mediaStore.syncProfileLibrary(profileId, librarySnapshot);
+      if (!currentUser || currentUser.id !== profileId) return;
+      const runtimeLibrary = currentUser.library;
+      const saved = store.upsertProfile({
+        ...currentUser,
+        library: stripLibraryMedia(runtimeLibrary)
+      });
+      currentUser = {
+        ...saved,
+        library: runtimeLibrary
+      };
+    })
+    .catch((err) => {
+      console.warn('[riffle] persist failed', err);
+    });
+  return persistQueue;
+}
+
+async function hydrateProfileMedia(profile) {
+  if (!profile) return profile;
+  profile.library = await mediaStore.hydrateLibrary(profile.id, profile.library || []);
+  return profile;
 }
 
 function ensureProfileShape() {
@@ -314,31 +348,35 @@ async function handleAuthSubmit(event) {
       const displayName =
         document.getElementById('auth-name').value.trim() || email.split('@')[0];
       const profile = await store.signup({ displayName, email, password });
-      enterApp(profile);
+      await enterApp(profile);
       return;
     }
     const match = await store.authenticate(email, password);
-    enterApp(match);
+    await enterApp(match);
   } catch (err) {
     showAuthError(err.message || 'Authentication failed.');
   }
 }
 
-function continueAsGuest() {
+async function continueAsGuest() {
   const profile = store.createGuest();
-  enterApp(profile);
+  await enterApp(profile);
 }
 
-function enterApp(profile) {
-  currentUser = profile;
+async function enterApp(profile) {
+  currentUser = await hydrateProfileMedia(profile);
   ensureProfileShape();
   store.setSession(profile.id);
   closeDialog('auth-gate');
   practiceTranspose = 0;
+  // Migrate any still-embedded library media out of localStorage.
+  if ((currentUser.library || []).some(libraryItemHasEmbeddedMedia)) {
+    void persistCurrentUser();
+  }
   renderAll();
   refreshPracticeSession();
   syncAssistantVisibility();
-  if (!profile.skillCheckDone) openSkillCheck();
+  if (!currentUser.skillCheckDone) openSkillCheck();
   lucide.createIcons();
 }
 
@@ -4570,9 +4608,11 @@ function removeSelectedSheet() {
   const item = selectedSheet();
   if (!currentUser || !item) return;
   if (!window.confirm(`Delete “${item.title}” from your library?`)) return;
-  currentUser.library = deleteLibraryItem(currentUser.library, item.id);
-  if (libraryReview?.itemId === item.id) libraryReview = null;
+  const removedId = item.id;
+  currentUser.library = deleteLibraryItem(currentUser.library, removedId);
+  if (libraryReview?.itemId === removedId) libraryReview = null;
   selectedSheetId = null;
+  void mediaStore.deleteItem(currentUser.id, removedId);
   persistCurrentUser();
   setLibraryStatus('Sheet deleted.');
   renderSheets();
@@ -4746,7 +4786,7 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
-function boot() {
+async function boot() {
   lucide.createIcons();
   updateLocalClock();
   if (clockTimerId) clearInterval(clockTimerId);
@@ -4756,7 +4796,7 @@ function boot() {
     const sessionId = store.getSession();
     const profile = sessionId ? store.getProfile(sessionId) : null;
     if (profile) {
-      enterApp(profile);
+      await enterApp(profile);
     } else {
       setAuthTab('signin');
       openDialog('auth-gate', { initialFocus: '#auth-email' });

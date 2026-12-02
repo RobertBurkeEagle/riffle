@@ -25,7 +25,9 @@ const MIME = {
   '.woff2': 'font/woff2',
   '.ttf': 'font/ttf',
   '.ico': 'image/x-icon',
-  '.map': 'application/json'
+  '.map': 'application/json',
+  '.wasm': 'application/wasm',
+  '.gz': 'application/gzip'
 };
 
 function loadEnvFile() {

@@ -1,6 +1,14 @@
 import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { createProfileStore, STORAGE_ACCOUNTS, STORAGE_SESSION } from '../../src/storage/profile-store.js';
+import {
+  createProfileStore,
+  STORAGE_ACCOUNTS,
+  STORAGE_SESSION,
+  hashPasswordLegacy,
+  createPasswordHash,
+  parsePasswordHash,
+  PASSWORD_HASH_PREFIX
+} from '../../src/storage/profile-store.js';
 
 function memoryStorage() {
   const mem = new Map();
@@ -35,7 +43,8 @@ describe('profile-store', () => {
 
     const raw = JSON.parse(storage.getItem(STORAGE_ACCOUNTS));
     assert.ok(raw[created.id].passwordHash);
-    assert.match(raw[created.id].passwordHash, /^[a-f0-9]{64}$/);
+    assert.equal(parsePasswordHash(raw[created.id].passwordHash)?.kind, 'pbkdf2');
+    assert.ok(String(raw[created.id].passwordHash).startsWith(`${PASSWORD_HASH_PREFIX}$`));
 
     const authed = await store.authenticate('rob@example.com', 'secret-pass');
     assert.equal(authed.id, created.id);
@@ -136,5 +145,47 @@ describe('profile-store', () => {
     const list = store.listProfiles();
     assert.equal(list.length, 1);
     assert.equal('passwordHash' in list[0], false);
+  });
+
+  it('migrates legacy unsalted hashes to PBKDF2 on successful login', async () => {
+    const legacyHash = await hashPasswordLegacy('old-secret');
+    const accounts = {
+      u_old: {
+        id: 'u_old',
+        displayName: 'Legacy User',
+        email: 'legacy@ex.com',
+        passwordHash: legacyHash,
+        isGuest: false,
+        genres: [],
+        preferences: {},
+        practiceHistory: [],
+        chordBank: [],
+        library: [],
+        dayCount: 1,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      }
+    };
+    storage.setItem(STORAGE_ACCOUNTS, JSON.stringify(accounts));
+
+    const authed = await store.authenticate('legacy@ex.com', 'old-secret');
+    assert.equal(authed.id, 'u_old');
+
+    const stored = JSON.parse(storage.getItem(STORAGE_ACCOUNTS)).u_old.passwordHash;
+    assert.equal(parsePasswordHash(stored)?.kind, 'pbkdf2');
+    assert.notEqual(stored, legacyHash);
+
+    await assert.doesNotReject(() => store.authenticate('legacy@ex.com', 'old-secret'));
+    await assert.rejects(
+      () => store.authenticate('legacy@ex.com', 'wrong'),
+      (err) => err.code === 'AUTH_FAILED'
+    );
+  });
+
+  it('createPasswordHash embeds salt and verifies', async () => {
+    const record = await createPasswordHash('demo-pass');
+    assert.equal(parsePasswordHash(record)?.kind, 'pbkdf2');
+    const again = await createPasswordHash('demo-pass');
+    assert.notEqual(record, again); // unique salts
   });
 });

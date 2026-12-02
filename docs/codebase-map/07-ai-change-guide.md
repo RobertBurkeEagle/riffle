@@ -17,7 +17,8 @@ Rules for future human/AI edits based on **what this repo actually does**, not a
 | Change type | Put it here | Do not |
 |-------------|-------------|--------|
 | Pure music/learning logic | `src/domain/*.js` + `tests/unit/*.test.js` | `app.js` business rules |
-| Profile persistence / auth | `src/storage/profile-store.js` | IndexedDB legacy `backend/store.js` |
+| Profile persistence / auth | `src/storage/profile-store.js` | Do not store unsalted password hashes; do not put media blobs back into localStorage |
+| Library media blobs | `src/storage/media-store.js` (IndexedDB) | Embedding large data URLs in profile JSON |
 | Fretboard / practice HTML snippets | `src/ui/*` | Inline huge SVG in `app.js` when avoidable |
 | View wiring / DOM events | `src/app.js` **for now** (god module); prefer extracting a new `src/ui/` or `src/views/` module and importing it | New globals without need |
 | HTTP / xAI / static serve | `backend/assistant-server.js` | Client-side API keys |
@@ -30,7 +31,9 @@ Rules for future human/AI edits based on **what this repo actually does**, not a
 - **ES modules**, `"type": "module"`, no bundler (`package.json:5`).
 - **Domain modules** export plain functions; JSDoc typedefs common; no TypeScript.
 - **Tests:** Node `node:test` + `assert`; run `npm test` (`package.json:8`).
-- **Profile localStorage** keys `riffle.accounts.v1` / `riffle.session.v1` (`profile-store.js:2-3`).
+- **Profile localStorage** keys `riffle.accounts.v1` / `riffle.session.v1` (`profile-store.js`); library **media** in IndexedDB `riffle.media.v1`.
+- **Passwords:** PBKDF2 record `pbkdf2-sha256$…` with migrate-on-login from legacy SHA-256.
+- **OCR/PDF:** vendored under `vendor/pdfjs` + `vendor/tesseract` (not CDN).
 - **UI pattern:** mutate `currentUser` / module `let`s → `persistCurrentUser()` → `render*()` / `renderAll()`.
 - **HTML shell** + Tailwind utility classes + `css/corridor.css`; icons via `data-lucide` + `lucide.createIcons()`.
 - **Inline handlers** call `window.*` functions assigned at boot (`app.js:4769-4897`).

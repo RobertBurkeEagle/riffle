@@ -302,9 +302,9 @@ Value-to-risk ordered; batches are independent unless noted.
 7. **PAT-001 / PAT-002** — sync specs to code — **DONE** 
 
 ### Batch B — Persistence & cost
-7. **PERF-001** — IndexedDB for media (larger design)  
-8. **BAD-002** — salted password hashes (before any sync)  
-9. **BAD-003** — vendor CDN deps  
+7. **PERF-001** — IndexedDB for media (larger design) — **DONE** (`src/storage/media-store.js`; profile LS strips data URLs)
+8. **BAD-002** — salted password hashes (before any sync) — **DONE** (PBKDF2 + migrate-on-login)
+9. **BAD-003** — vendor CDN deps — **DONE** (`vendor/pdfjs`, `vendor/tesseract`)
 
 ### Batch C — Structural (after A)
 10. **TEST-001** — profile-store tests — **DONE** (`tests/unit/profile-store.test.js`)

@@ -14,6 +14,10 @@ const ALLOWED_GENRES = new Set([
   'classical'
 ]);
 
+/** PBKDF2 params for local password hashes (BAD-002). */
+export const PBKDF2_ITERATIONS = 100_000;
+export const PASSWORD_HASH_PREFIX = 'pbkdf2-sha256';
+
 function defaultStorage() {
   if (typeof localStorage !== 'undefined') return localStorage;
   const mem = new Map();
@@ -22,6 +26,137 @@ function defaultStorage() {
     setItem: (k, v) => mem.set(k, String(v)),
     removeItem: (k) => mem.delete(k)
   };
+}
+
+function bytesToHex(bytes) {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function hexToBytes(hex) {
+  const clean = String(hex || '');
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function timingSafeEqualHex(a, b) {
+  const left = String(a || '');
+  const right = String(b || '');
+  if (left.length !== right.length) return false;
+  let diff = 0;
+  for (let i = 0; i < left.length; i++) {
+    diff |= left.charCodeAt(i) ^ right.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+/**
+ * Legacy unsalted SHA-256(`riffle:` + password) used before BAD-002.
+ * @param {string} password
+ */
+export async function hashPasswordLegacy(password) {
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const data = new TextEncoder().encode('riffle:' + password);
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    return bytesToHex(new Uint8Array(digest));
+  }
+  const { createHash } = await import('node:crypto');
+  return createHash('sha256').update('riffle:' + password).digest('hex');
+}
+
+async function pbkdf2Hex(password, saltBytes, iterations) {
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const keyMaterial = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(String(password)),
+      'PBKDF2',
+      false,
+      ['deriveBits']
+    );
+    const bits = await crypto.subtle.deriveBits(
+      {
+        name: 'PBKDF2',
+        salt: saltBytes,
+        iterations,
+        hash: 'SHA-256'
+      },
+      keyMaterial,
+      256
+    );
+    return bytesToHex(new Uint8Array(bits));
+  }
+  const { pbkdf2 } = await import('node:crypto');
+  const derived = await new Promise((resolve, reject) => {
+    pbkdf2(String(password), Buffer.from(saltBytes), iterations, 32, 'sha256', (err, buf) => {
+      if (err) reject(err);
+      else resolve(buf);
+    });
+  });
+  return Buffer.from(derived).toString('hex');
+}
+
+async function randomSalt(size = 16) {
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    const salt = new Uint8Array(size);
+    crypto.getRandomValues(salt);
+    return salt;
+  }
+  const { randomBytes } = await import('node:crypto');
+  return new Uint8Array(randomBytes(size));
+}
+
+/**
+ * Create a stored password record: pbkdf2-sha256$iterations$saltHex$hashHex
+ * @param {string} password
+ * @param {{ iterations?: number, saltBytes?: Uint8Array }} [opts]
+ */
+export async function createPasswordHash(password, opts = {}) {
+  const iterations = opts.iterations || PBKDF2_ITERATIONS;
+  const saltBytes = opts.saltBytes || (await randomSalt(16));
+  const hashHex = await pbkdf2Hex(password, saltBytes, iterations);
+  return `${PASSWORD_HASH_PREFIX}$${iterations}$${bytesToHex(saltBytes)}$${hashHex}`;
+}
+
+/**
+ * @param {string|null|undefined} stored
+ * @returns {{ kind: 'legacy', hash: string } | { kind: 'pbkdf2', iterations: number, saltHex: string, hashHex: string } | null }
+ */
+export function parsePasswordHash(stored) {
+  if (!stored || typeof stored !== 'string') return null;
+  if (/^[a-f0-9]{64}$/i.test(stored)) {
+    return { kind: 'legacy', hash: stored.toLowerCase() };
+  }
+  const parts = stored.split('$');
+  if (parts[0] === PASSWORD_HASH_PREFIX && parts.length === 4) {
+    const iterations = Number(parts[1]);
+    if (!Number.isFinite(iterations) || iterations < 1) return null;
+    return {
+      kind: 'pbkdf2',
+      iterations,
+      saltHex: parts[2],
+      hashHex: parts[3].toLowerCase()
+    };
+  }
+  return null;
+}
+
+/**
+ * @param {string} password
+ * @param {string} stored
+ */
+export async function verifyPasswordHash(password, stored) {
+  const parsed = parsePasswordHash(stored);
+  if (!parsed) return false;
+  if (parsed.kind === 'legacy') {
+    const legacy = await hashPasswordLegacy(password);
+    return timingSafeEqualHex(legacy, parsed.hash);
+  }
+  const hashHex = await pbkdf2Hex(password, hexToBytes(parsed.saltHex), parsed.iterations);
+  return timingSafeEqualHex(hashHex, parsed.hashHex);
 }
 
 /**
@@ -58,17 +193,9 @@ export function createProfileStore(storage = defaultStorage()) {
     return 'u_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
   }
 
+  /** @deprecated Prefer createPasswordHash — kept for callers/tests that expect a hasher. */
   async function hashPassword(password) {
-    if (typeof crypto !== 'undefined' && crypto.subtle) {
-      const data = new TextEncoder().encode('riffle:' + password);
-      const digest = await crypto.subtle.digest('SHA-256', data);
-      return Array.from(new Uint8Array(digest))
-        .map((b) => b.toString(16).padStart(2, '0'))
-        .join('');
-    }
-    // Node test fallback (not for production auth)
-    const { createHash } = await import('node:crypto');
-    return createHash('sha256').update('riffle:' + password).digest('hex');
+    return createPasswordHash(password);
   }
 
   function createProfile({ displayName, email, passwordHash, isGuest }) {
@@ -150,7 +277,7 @@ export function createProfileStore(storage = defaultStorage()) {
 
   function toPublic(profile) {
     if (!profile) return null;
-    const { passwordHash, ...rest } = profile;
+    const { passwordHash, passwordSalt, ...rest } = profile;
     return rest;
   }
 
@@ -158,6 +285,7 @@ export function createProfileStore(storage = defaultStorage()) {
     STORAGE_ACCOUNTS,
     STORAGE_SESSION,
     hashPassword,
+    createPasswordHash,
     createProfile,
 
     listProfiles() {
@@ -189,6 +317,8 @@ export function createProfileStore(storage = defaultStorage()) {
         roadmaps: profile.roadmaps ?? existing.roadmaps ?? [],
         updatedAt: new Date().toISOString()
       };
+      // Drop any accidental salt field; salt lives inside passwordHash record.
+      delete merged.passwordSalt;
       normalizeProfile(merged);
       accounts[merged.id] = merged;
       saveAccounts(accounts);
@@ -214,15 +344,26 @@ export function createProfileStore(storage = defaultStorage()) {
 
     async authenticate(email, password) {
       const normalized = String(email || '').trim().toLowerCase();
-      const passwordHash = await hashPassword(password);
       const accounts = loadAccounts();
-      const match = Object.values(accounts).find(
-        (a) => a.email === normalized && a.passwordHash === passwordHash
-      );
-      if (!match) {
+      const match = Object.values(accounts).find((a) => a.email === normalized);
+      if (!match?.passwordHash) {
         const err = new Error('Email or password is incorrect.');
         err.code = 'AUTH_FAILED';
         throw err;
+      }
+      const ok = await verifyPasswordHash(password, match.passwordHash);
+      if (!ok) {
+        const err = new Error('Email or password is incorrect.');
+        err.code = 'AUTH_FAILED';
+        throw err;
+      }
+      // Migrate legacy unsalted hashes to PBKDF2 on successful login.
+      const parsed = parsePasswordHash(match.passwordHash);
+      if (parsed?.kind === 'legacy') {
+        match.passwordHash = await createPasswordHash(password);
+        match.updatedAt = new Date().toISOString();
+        accounts[match.id] = match;
+        saveAccounts(accounts);
       }
       return toPublic(normalizeProfile(match));
     },
@@ -240,7 +381,7 @@ export function createProfileStore(storage = defaultStorage()) {
         err.code = 'EMAIL_TAKEN';
         throw err;
       }
-      const passwordHash = await hashPassword(password);
+      const passwordHash = await createPasswordHash(password);
       const profile = createProfile({
         displayName: (displayName || '').trim() || normalized.split('@')[0],
         email: normalized,

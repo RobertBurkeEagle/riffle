@@ -21,11 +21,16 @@ function tesseract() {
   return typeof window !== 'undefined' ? window.Tesseract : null;
 }
 
+/** Local vendor copies (BAD-003) — keep paths relative to the app HTML origin. */
+export const PDFJS_WORKER_SRC = './vendor/pdfjs/pdf.worker.min.js';
+export const TESSERACT_WORKER_PATH = './vendor/tesseract/worker.min.js';
+export const TESSERACT_CORE_PATH = './vendor/tesseract/tesseract-core-lstm.wasm.js';
+export const TESSERACT_LANG_PATH = './vendor/tesseract/lang';
+
 export function ensurePdfWorker() {
   const lib = pdfjs();
   if (lib?.GlobalWorkerOptions && !lib.GlobalWorkerOptions.workerSrc) {
-    lib.GlobalWorkerOptions.workerSrc =
-      'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    lib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_SRC;
   }
 }
 
@@ -243,7 +248,12 @@ export function recognizeImage(source) {
   const Tess = tesseract();
   if (!Tess) return Promise.reject(new Error('Chord reader failed to load (Tesseract).'));
   if (!ocrWorkerPromise) {
-    ocrWorkerPromise = Tess.createWorker('eng').catch((err) => {
+    ocrWorkerPromise = Tess.createWorker('eng', 1, {
+      workerPath: TESSERACT_WORKER_PATH,
+      corePath: TESSERACT_CORE_PATH,
+      langPath: TESSERACT_LANG_PATH,
+      workerBlobURL: false
+    }).catch((err) => {
       ocrWorkerPromise = null;
       throw err;
     });
