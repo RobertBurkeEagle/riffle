@@ -13,5 +13,9 @@ Desktop.ini
 .env.*
 !.env.example
 
+# Vercel link metadata
+.vercel
+
 # Logs
 *.log
+.env*
